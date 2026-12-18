@@ -49,6 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         setupStatusItem()
         state.registerLoginItemOnFirstLaunch()
+        if mode != .normal {
+            // 非常停止キーは、ホットキーとイベントタップの二重で見張る（どちらかが効けば止まる）
+            state.engine.emergencyStopKeyCode = EmergencyHotKey.stopKeyCode
+            state.engine.onEmergencyStop = { [weak self] in self?.stopNow() }
+        }
         state.startEngineIfPossible()
         state.startPolling()
 
@@ -93,8 +98,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - 観察モード・お試しモード
 
-    /// 非常停止（メニューの「今すぐ止める」・⌃⌥⌘.・お試しの時間切れ）
+    /// 非常停止（メニューの「今すぐ止める」・⌃⌥⌘S・お試しの時間切れ）
+    private var stopping = false
+
     @objc private func stopNow() {
+        // ホットキーとイベントタップの両方から呼ばれることがあるので 1 回だけ
+        guard !stopping else { return }
+        stopping = true
+        trialTimer?.invalidate()
         state.engine.stop()
         hotKey.unregister()
         NSApp.terminate(nil)
@@ -194,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.isEnabled = false
         menu.addItem(statusItem)
         if mode != .normal {
-            let stop = NSMenuItem(title: "今すぐ止める（⌃⌥⌘.）", action: #selector(stopNow), keyEquivalent: "")
+            let stop = NSMenuItem(title: "今すぐ止める（\(EmergencyStop.label)）", action: #selector(stopNow), keyEquivalent: "")
             stop.target = self
             menu.addItem(stop)
         }

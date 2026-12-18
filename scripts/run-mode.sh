@@ -11,7 +11,7 @@ fi
 
 if pgrep -x MouseMate >/dev/null; then
   echo "MouseMate がすでに動いています。二重に反応しないよう、起動をやめました。"
-  echo "メニューバーの MouseMate から終了（お試し中なら「今すぐ止める」か ⌃⌥⌘.）してから、もう一度開いてください。"
+  echo "メニューバーの MouseMate から終了（お試し中なら「今すぐ止める」か ⌃⌥⌘S）してから、もう一度開いてください。"
   exit 1
 fi
 
@@ -29,5 +29,5 @@ open -n "$APP" --args "--$MODE"
 if [[ "$MODE" == "observe" ]]; then
   echo "観察モードで起動しました。画面右上の窓に「本番なら何をするか」が出ます（実際には何も変更しません）。"
 else
-  echo "お試しモードで起動しました。10 分で自動で終わります。止めたいときは ⌃⌥⌘.（Control+Option+Command+ピリオド）か、メニューバーの「今すぐ止める」。"
+  echo "お試しモードで起動しました。10 分で自動で終わります。止めたいときは ⌃⌥⌘S（Control+Option+Command+S）か、メニューバーの「今すぐ止める」。"
 fi

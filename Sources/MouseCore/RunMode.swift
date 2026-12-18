@@ -110,3 +110,22 @@ public enum ObservationText {
         x == x.rounded() ? String(Int(x)) : String(format: "%.1f", x)
     }
 }
+
+/// 非常停止キー ⌃⌥⌘S（Control＋Option＋Command＋S）。
+/// macOS の標準ショートカットで ⌃⌥⌘ の 3 つを同時に使うものは、⌃⌥⌘8（色を反転）・⌃⌥⌘,／⌃⌥⌘.（コントラスト）・
+/// ⌃⌥⌘＋電源ボタン（全アプリ終了＆システム終了）だけで、S とは重ならない（README に根拠）。
+public enum EmergencyStop {
+    /// S のキー番号（米国配列・日本語配列で同じ）
+    public static let keyCode: UInt16 = 1
+    public static let modifiers: ModifierSet = [.control, .option, .command]
+    public static let label = "⌃⌥⌘S"
+    public static let spokenLabel = "Control＋Option＋Command＋S"
+
+    /// macOS の標準ショートカットのうち ⌃⌥⌘ を使うもののキー番号（8・ピリオド・カンマ）。
+    public static let macOSControlOptionCommandKeys: Set<UInt16> = [28, 47, 43]
+
+    /// キーが押されたイベントが非常停止キーか。⌃⌥⌘ の 3 つだけが押されていること（⇧ などが加わったら別のキー）。
+    public static func matches(keyCode: UInt16, flags: UInt64, stopKeyCode: UInt16 = EmergencyStop.keyCode) -> Bool {
+        keyCode == stopKeyCode && ModifierSet(flags: flags) == modifiers
+    }
+}

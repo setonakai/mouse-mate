@@ -35,12 +35,18 @@ UserDefaults(suiteName: suite)!.synchronize()
 // --- 結果を記録するタップ（いちばん後ろに付けるので、アプリが書き換えた後の姿が見える） ---
 struct Seen { let type: CGEventType; let key: Int64; let button: Int64; let flags: UInt64; let scroll: Int64; let marker: Int64; var hscroll: Int64 = 0 }
 var seen: [Seen] = []
-let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .otherMouseDown, .otherMouseUp, .scrollWheel]
+let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .otherMouseDown, .otherMouseUp, .scrollWheel,
+                            .mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged]
+/// 確認中に本物のマウス操作（作り物でないイベント）があった回数。ボタンを押したまま動かす判定などが狂うため記録する。
+var realInput = 0
 let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
 guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
                                   eventsOfInterest: mask, callback: { _, type, e, _ in
     let m = e.getIntegerValueField(.eventSourceUserData)
-    guard m == appMarker || m == testMarker else { return Unmanaged.passUnretained(e) }
+    guard m == appMarker || m == testMarker else {
+        if [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .otherMouseDown].contains(type) { realInput += 1 }
+        return Unmanaged.passUnretained(e)
+    }
     seen.append(Seen(type: type, key: e.getIntegerValueField(.keyboardEventKeycode),
                      button: e.getIntegerValueField(.mouseEventButtonNumber), flags: e.flags.rawValue,
                      scroll: e.getIntegerValueField(.scrollWheelEventDeltaAxis1), marker: m,
@@ -79,7 +85,14 @@ func drag(_ button: Int, dx: Int64) {
 
 var failures = 0
 func check(_ name: String, _ ok: Bool) {
-    print(ok ? "✔ \(name)" : "✘ \(name)")
+    if ok {
+        print("✔ \(name)")
+    } else if realInput > 0 {
+        print("✘ \(name)（⚠ 確認中に本物のマウス操作が \(realInput) 回ありました。マウスに触らずにもう一度試してください）")
+    } else {
+        print("✘ \(name)")
+    }
+    realInput = 0
     if !ok { failures += 1 }
 }
 /// 今のキーボード配列で、その文字を（⇧ なしで）打つキー番号
@@ -254,7 +267,13 @@ check("観察モード: 「離す」予定を表示", obsText.contains("F19 を�
 check("観察モード: 割り当てなしの中ボタンも表示", obsText.contains("中ボタン（ホイール押し込み）を押した → 割り当てなし"))
 check("観察モード: スクロールの予定を表示", obsText.contains("ホイール → 向きを変えて送る"))
 
-// --- 4 回目: お試しモードの時間切れ（ここでは 2 秒）で、押し続けのキーを離して終わる ---
+// --- 4 回目: お試しモードの時間切れ（ここでは 2.5 秒）で、押し続けのキーを離して終わる ---
+// 押し続けの安全装置（1 回目の設定では 1 秒）が先に働くと、時間切れ・非常停止で離したのかが区別できない。
+// そのため、ここからは安全装置を 60 秒にして確かめる。
+var config3 = config
+config3["maxHoldDuration"] = 60.0
+UserDefaults(suiteName: suite)!.set(try! JSONSerialization.data(withJSONObject: config3), forKey: "config.v1")
+UserDefaults(suiteName: suite)!.synchronize()
 let (trial, _) = launch(["--trial"], env: ["MVB_TRIAL_SECONDS": "2.5"])
 seen.removeAll()
 mouse(4, true); pump(0.3)
@@ -265,20 +284,20 @@ check("お試しモード: 時間切れで終了する", !trial.isRunning)
 mouse(4, false); pump(0.3)
 if trial.isRunning { trial.terminate() }
 
-// --- 5 回目: 非常停止キー ⌃⌥⌘. ---
+// --- 5 回目: 非常停止キー ⌃⌥⌘S ---
 let (trial2, _) = launch(["--trial"])
 seen.removeAll()
 mouse(4, true); pump(0.3)
-let period = CGKeyCode(keyCode(for: ".") ?? 47)
+let sKey = CGKeyCode(keyCode(for: "s") ?? 1)
 for down in [true, false] {
-    let k = CGEvent(keyboardEventSource: nil, virtualKey: period, keyDown: down)!
+    let k = CGEvent(keyboardEventSource: nil, virtualKey: sKey, keyDown: down)!
     k.flags = [.maskControl, .maskAlternate, .maskCommand]
     k.post(tap: .cghidEventTap)
     pump(0.1)
 }
 pump(1.0)
-check("非常停止キー ⌃⌥⌘. で F19 を離す", keys(80, .keyUp).count == 1)
-check("非常停止キー ⌃⌥⌘. で終了する", !trial2.isRunning)
+check("非常停止キー ⌃⌥⌘S で F19 を離す", keys(80, .keyUp).count == 1)
+check("非常停止キー ⌃⌥⌘S で終了する", !trial2.isRunning)
 mouse(4, false); pump(0.3)
 if trial2.isRunning { trial2.terminate() }
 UserDefaults(suiteName: suite)!.removePersistentDomain(forName: suite)

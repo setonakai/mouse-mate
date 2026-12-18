@@ -37,6 +37,9 @@ final class EventEngine {
     let mayChangeEvents: Bool
     /// 観察モードで「本番なら何をするか」を知らせる
     var onObservation: ((String) -> Void)?
+    /// 非常停止キー（⌃⌥⌘S）が押されたとき。設定されているときだけキーボードも見張る（start より前に設定すること）。
+    var onEmergencyStop: (() -> Void)?
+    var emergencyStopKeyCode: UInt16 = EmergencyStop.keyCode
     private var lastScrollObservation: TimeInterval = 0
 
     init(config: AppConfig, useHID: Bool = true, mayChangeEvents: Bool = true) {
@@ -113,7 +116,9 @@ final class EventEngine {
     private func createTap() {
         let types: [CGEventType] = [.otherMouseDown, .otherMouseUp, .otherMouseDragged,
                                     .mouseMoved, .leftMouseDragged, .rightMouseDragged, .scrollWheel]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        var allTypes = types
+        if onEmergencyStop != nil { allTypes.append(.keyDown) }
+        let mask = allTypes.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                         options: mayChangeEvents ? .defaultTap : .listenOnly,
@@ -148,6 +153,17 @@ final class EventEngine {
         if event.isSynthesizedByUs { return Unmanaged.passUnretained(event) }
 
         switch type {
+        case .keyDown:
+            let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            if let stop = onEmergencyStop,
+               EmergencyStop.matches(keyCode: code, flags: event.flags.rawValue, stopKeyCode: emergencyStopKeyCode) {
+                // 押し続けのキーをすぐ離してから、終了は次の周回で（タップの中で終了処理をしない）
+                releaseEverything()
+                DispatchQueue.main.async { stop() }
+                return mayChangeEvents ? nil : Unmanaged.passUnretained(event)
+            }
+            return Unmanaged.passUnretained(event)
+
         case .otherMouseDown, .otherMouseUp:
             let number = Int(event.getIntegerValueField(.mouseEventButtonNumber)) + 1
             let down = type == .otherMouseDown

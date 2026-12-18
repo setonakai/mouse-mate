@@ -34,7 +34,7 @@ final class TrialOverlay {
     }
 
     func show(remaining: TimeInterval) {
-        label.stringValue = "🧪 MouseMate \(TrialCountdown.label(remaining: remaining))（⌃⌥⌘. で止める）"
+        label.stringValue = "🧪 MouseMate \(TrialCountdown.label(remaining: remaining))（\(EmergencyStop.label) で止める）"
         if let screen = NSScreen.main {
             let f = screen.visibleFrame
             panel.setFrameOrigin(NSPoint(x: f.maxX - panel.frame.width - 12, y: f.maxY - panel.frame.height - 8))

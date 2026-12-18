@@ -252,3 +252,20 @@ private let jisTable: [UInt16: (plain: String, shifted: String)] = [
     #expect(ObservationText.describe(scroll: .zoom(1)) == "修飾キー＋ホイール → 拡大（⌘+）")
     #expect(ObservationText.describe(scroll: .modify(vertical: -3, horizontal: 0)) == "ホイール → 向きを変えて送る（縦 -3・横 0）")
 }
+
+@Test func emergencyStopKey() {
+    let ctrlOptCmd = ModifierSet([.control, .option, .command]).rawValue
+    #expect(EmergencyStop.label == "⌃⌥⌘S")
+    #expect(EmergencyStop.matches(keyCode: 1, flags: ctrlOptCmd))
+    // 実際のイベントには Fn など別のビットも付く。修飾キー以外は無視する
+    #expect(EmergencyStop.matches(keyCode: 1, flags: ctrlOptCmd | 0x800000 | 0x100))
+    // 修飾キーが足りない・多い・別のキーなら反応しない
+    #expect(!EmergencyStop.matches(keyCode: 1, flags: ModifierSet([.option, .command]).rawValue))  // ⌥⌘S（Finder のサイドバー）
+    #expect(!EmergencyStop.matches(keyCode: 1, flags: ctrlOptCmd | ModifierSet.shift.rawValue))
+    #expect(!EmergencyStop.matches(keyCode: 1, flags: 0))
+    #expect(!EmergencyStop.matches(keyCode: 47, flags: ctrlOptCmd))  // ⌃⌥⌘.（コントラスト）では止めない
+    // 配列によって S のキー番号が違うときは、そのキー番号で判定する
+    #expect(EmergencyStop.matches(keyCode: 41, flags: ctrlOptCmd, stopKeyCode: 41))
+    // macOS 標準の ⌃⌥⌘ ショートカット（8・.・,）とは重ならない
+    #expect(!EmergencyStop.macOSControlOptionCommandKeys.contains(EmergencyStop.keyCode))
+}

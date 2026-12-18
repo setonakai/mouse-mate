@@ -1,0 +1,315 @@
+import MouseCore
+import SwiftUI
+
+struct SettingsView: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        TabView {
+            ButtonsTab(state: state)
+                .tabItem { Label("ボタン", systemImage: "computermouse") }
+            ScrollTab(state: state)
+                .tabItem { Label("スクロール", systemImage: "arrow.up.and.down") }
+            GeneralTab(state: state)
+                .tabItem { Label("一般", systemImage: "gearshape") }
+        }
+        .padding()
+        .frame(minWidth: 720, minHeight: 560)
+    }
+}
+
+// MARK: - ボタン
+
+private struct ButtonsTab: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                Text("最後に押されたボタン: ")
+                Text(state.lastButtonSeen.map { ButtonConfig.displayName(for: $0) } ?? "（まだありません。マウスのボタンを押すとここに出ます）")
+                    .bold()
+            }
+            .font(.callout)
+
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading) {
+                    List(selection: $state.selectedButton) {
+                        ForEach(state.config.buttons) { b in
+                            VStack(alignment: .leading) {
+                                Text(ButtonConfig.displayName(for: b.buttonNumber))
+                                Text(summary(b)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .tag(b.buttonNumber as Int?)
+                        }
+                    }
+                    .frame(width: 240)
+                    HStack {
+                        if state.capturing {
+                            Text("追加したいボタンを押してください").font(.caption)
+                            Button("やめる") { state.cancelCapture() }
+                        } else {
+                            Button("＋ ボタンを押して追加") { state.beginCapture() }
+                            Button("−") { removeSelected() }
+                                .disabled(state.selectedButton == nil)
+                                .help("選んでいるボタンの設定を消します（そのボタンは今までどおりの動きに戻ります）")
+                        }
+                    }
+                }
+
+                if let n = state.selectedButton, let index = state.config.buttons.firstIndex(where: { $0.buttonNumber == n }) {
+                    ButtonDetail(button: $state.config.buttons[index])
+                } else {
+                    Text("左の一覧からボタンを選んでください。")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+
+    private func summary(_ b: ButtonConfig) -> String {
+        if let h = b.holdAction, let s = h.shortcut { return "押している間 \(s.displayString)" }
+        let parts = Trigger.allCases.compactMap { t -> String? in
+            guard let a = b.action(for: t) else { return nil }
+            let what = a.kind == .shortcut ? (a.shortcut?.displayString ?? "") : a.kind.title
+            return "\(t.title): \(what)"
+        }
+        return parts.isEmpty ? "未設定（今までどおり）" : parts.joined(separator: " / ")
+    }
+
+    private func removeSelected() {
+        guard let n = state.selectedButton else { return }
+        state.config.buttons.removeAll { $0.buttonNumber == n }
+        state.selectedButton = state.config.buttons.first?.buttonNumber
+    }
+}
+
+private struct ButtonDetail: View {
+    @Binding var button: ButtonConfig
+
+    var body: some View {
+        Form {
+            Section {
+                Text(ButtonConfig.displayName(for: button.buttonNumber)).font(.headline)
+                Text("何も割り当てないきっかけは、今までどおりの動きになります。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("押し方") {
+                ActionRow(trigger: .click, action: binding(.click))
+                if button.holdAction != nil {
+                    Text("「押している間キーを押し続ける」にしているため、ダブルクリック・長押し・ジェスチャーは使いません。")
+                        .font(.caption).foregroundStyle(.orange)
+                } else {
+                    ActionRow(trigger: .doubleClick, action: binding(.doubleClick))
+                    ActionRow(trigger: .longPress, action: binding(.longPress))
+                }
+            }
+            if button.holdAction == nil {
+                Section("ジェスチャー（ボタンを押したままマウスを動かす）") {
+                    ForEach([Trigger.dragUp, .dragDown, .dragLeft, .dragRight], id: \.self) { t in
+                        ActionRow(trigger: t, action: binding(t))
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func binding(_ t: Trigger) -> Binding<ActionConfig?> {
+        Binding(get: { button.actions[t] }, set: { button.actions[t] = $0 })
+    }
+}
+
+private struct ActionRow: View {
+    let trigger: Trigger
+    @Binding var action: ActionConfig?
+
+    private var kindBinding: Binding<ActionKind?> {
+        Binding(get: { action?.kind }, set: { new in
+            if let new {
+                action = ActionConfig(kind: new, shortcut: action?.shortcut, holdWhilePressed: action?.holdWhilePressed ?? false)
+            } else {
+                action = nil
+            }
+        })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker(trigger.title, selection: kindBinding) {
+                Text("未設定（今までどおり）").tag(ActionKind?.none)
+                Divider()
+                ForEach(ActionKind.allCases, id: \.self) { k in
+                    Text(k.title).tag(ActionKind?.some(k))
+                }
+            }
+            if action?.kind == .shortcut {
+                HStack {
+                    Text("ショートカット").foregroundStyle(.secondary).fixedSize()
+                    Spacer()
+                    ShortcutRecorder(shortcut: Binding(get: { action?.shortcut }, set: { action?.shortcut = $0 }))
+                }
+                if trigger == .click {
+                    Picker("キーの押し方", selection: Binding(get: { action?.holdWhilePressed ?? false },
+                                                       set: { action?.holdWhilePressed = $0 })) {
+                        Text("1回押す").tag(false)
+                        Text("ボタンを押している間、押し続ける").tag(true)
+                    }
+                    .pickerStyle(.radioGroup)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - スクロール
+
+private struct ScrollTab: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        Form {
+            Section {
+                Text("ここの設定はマウスのホイールだけに効きます。トラックパッドのスクロールはそのままです。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("なめらかスクロール") {
+                Toggle("なめらかにスクロールする", isOn: $state.config.scroll.smoothEnabled)
+                LabeledContent("速さ") {
+                    Slider(value: $state.config.scroll.speed, in: 0.3...3.0) {
+                        EmptyView()
+                    } minimumValueLabel: { Text("遅い") } maximumValueLabel: { Text("速い") }
+                }
+                .disabled(!state.config.scroll.smoothEnabled)
+                LabeledContent("なめらかさ") {
+                    Slider(value: $state.config.scroll.smoothness, in: 0...1) {
+                        EmptyView()
+                    } minimumValueLabel: { Text("きびきび") } maximumValueLabel: { Text("なめらか") }
+                }
+                .disabled(!state.config.scroll.smoothEnabled)
+            }
+            Section("スクロールの向き（マウスだけ）") {
+                Toggle("上下の向きを逆にする", isOn: $state.config.scroll.reverseVertical)
+                Toggle("左右の向きを逆にする", isOn: $state.config.scroll.reverseHorizontal)
+            }
+            Section("修飾キーを押しながらスクロール") {
+                HStack {
+                    Toggle("拡大・縮小", isOn: $state.config.scroll.zoomEnabled)
+                    Spacer()
+                    ModifierPicker(selection: $state.config.scroll.zoomModifier)
+                        .disabled(!state.config.scroll.zoomEnabled)
+                }
+                HStack {
+                    Toggle("横スクロール", isOn: $state.config.scroll.horizontalEnabled)
+                    Spacer()
+                    ModifierPicker(selection: $state.config.scroll.horizontalModifier)
+                        .disabled(!state.config.scroll.horizontalEnabled)
+                }
+                if state.config.scroll.zoomEnabled && state.config.scroll.horizontalEnabled
+                    && state.config.scroll.zoomModifier == state.config.scroll.horizontalModifier {
+                    Text("同じキーを選んでいるときは「拡大・縮小」が優先されます。").font(.caption).foregroundStyle(.orange)
+                }
+                Text("拡大・縮小は、アプリの ⌘+ / ⌘- を送ります（Safari、Chrome、プレビューなど多くのアプリで使えます）。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct ModifierPicker: View {
+    @Binding var selection: ModifierSet
+
+    var body: some View {
+        Picker("", selection: $selection) {
+            Text("⌘ コマンド").tag(ModifierSet.command)
+            Text("⌥ オプション").tag(ModifierSet.option)
+            Text("⌃ コントロール").tag(ModifierSet.control)
+            Text("⇧ シフト").tag(ModifierSet.shift)
+        }
+        .labelsHidden()
+        .frame(width: 160)
+    }
+}
+
+// MARK: - 一般
+
+private struct GeneralTab: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("このアプリの機能を使う", isOn: $state.config.enabled)
+                Toggle("Mac にログインしたときに自動で起動する", isOn: Binding(
+                    get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
+                if state.loginItemNeedsApproval {
+                    Text("「システム設定 > 一般 > ログイン項目と機能拡張」で、このアプリをオンにしてください。")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            }
+            Section("許可") {
+                PermissionRow(title: "アクセシビリティ", granted: state.accessibilityGranted,
+                              purpose: "ボタンの元の動きを止めたり、キーを押したことにするために使います。",
+                              open: Permissions.openAccessibilitySettings)
+                PermissionRow(title: "入力監視", granted: state.inputMonitoringGranted,
+                              purpose: "サイドボタンなど、マウスのボタンの信号を受け取るために使います。",
+                              open: Permissions.openInputMonitoringSettings)
+            }
+            if let app = state.conflictingApp {
+                Section {
+                    Label("「\(app)」が動いています。同じボタンに両方のアプリが反応すると、動作が二重になります。どちらか一方だけを使ってください。",
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+            }
+            Section("判定の細かい設定") {
+                LabeledContent("長押しと判定するまで") {
+                    HStack {
+                        Slider(value: $state.config.longPressDuration, in: 0.25...1.5)
+                        Text(String(format: "%.2f 秒", state.config.longPressDuration)).monospacedDigit().frame(width: 70)
+                    }
+                }
+                LabeledContent("ジェスチャーと判定する距離") {
+                    HStack {
+                        Slider(value: $state.config.gestureThreshold, in: 15...150)
+                        Text("\(Int(state.config.gestureThreshold))").monospacedDigit().frame(width: 70)
+                    }
+                }
+                Text("ダブルクリックの間隔は、macOS の「ダブルクリックの間隔」の設定に合わせます。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Text("設定はこの Mac の中だけに保存されます。インターネットへの通信はしません。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct PermissionRow: View {
+    let title: String
+    let granted: Bool
+    let purpose: String
+    let open: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(granted ? .green : .red)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(title)：\(granted ? "許可済み" : "未許可")").bold()
+                Text(purpose).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if !granted {
+                Button("システム設定を開く", action: open)
+            }
+        }
+    }
+}

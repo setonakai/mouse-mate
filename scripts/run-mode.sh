@@ -9,6 +9,14 @@ if [[ "$MODE" != "observe" && "$MODE" != "trial" ]]; then
   echo "使い方: $0 observe|trial"; exit 2
 fi
 
+# 初回はアプリを組み立てるため、Apple のコマンドラインツールが必要
+if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find swift >/dev/null 2>&1; then
+  echo "Apple のコマンドラインツールが入っていないため、準備できません。"
+  echo "ターミナルで次を実行し、出てきた画面で「インストール」を押してから、もう一度開いてください:"
+  echo "  xcode-select --install"
+  exit 1
+fi
+
 if pgrep -x MouseMate >/dev/null; then
   echo "MouseMate がすでに動いています。二重に反応しないよう、起動をやめました。"
   echo "メニューバーの MouseMate から終了（お試し中なら「今すぐ止める」か ⌃⌥⌘S）してから、もう一度開いてください。"
@@ -29,5 +37,5 @@ open -n "$APP" --args "--$MODE"
 if [[ "$MODE" == "observe" ]]; then
   echo "観察モードで起動しました。画面右上の窓に「本番なら何をするか」が出ます（実際には何も変更しません）。"
 else
-  echo "お試しモードで起動しました。10 分で自動で終わります。止めたいときは ⌃⌥⌘S（Control+Option+Command+S）か、メニューバーの「今すぐ止める」。"
+  echo "お試しモードで起動しました。10 分で自動で終わります（案内画面で「アプリを再起動」を押すと、残り 10 分は最初からになります）。止めたいときは ⌃⌥⌘S（Control+Option+Command+S）か、メニューバーの「今すぐ止める」。"
 fi

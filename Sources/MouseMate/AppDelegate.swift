@@ -14,8 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var observationWindow: NSWindow?
     private var trialOverlay: TrialOverlay?
     private var trialTimer: Timer?
-    private var trialEnd = Date()
-    private lazy var hotKey = EmergencyHotKey { [weak self] in self?.stopNow() }
+    /// お試し・観察の止め方（時間切れ・⌃⌥⌘S・メニュー）を 1 か所にまとめたもの（MouseCore。単体テストあり）
+    private var session: TrialSession?
+    private lazy var hotKey = EmergencyHotKey { [weak self] in self?.session?.stop(.emergencyKey) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // すでに動いているときは 2 つ目を起動しない
@@ -50,17 +51,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupStatusItem()
         state.registerLoginItemOnFirstLaunch()
         if mode != .normal {
-            // 非常停止キーは、ホットキーとイベントタップの二重で見張る（どちらかが効けば止まる）
+            var duration = mode == .trial ? RunMode.trialDuration : TimeInterval.infinity  // 観察モードは時間切れなし
+            if mode == .trial, AppState.isTestMode,
+               let s = ProcessInfo.processInfo.environment["MVB_TRIAL_SECONDS"], let d = Double(s) {
+                duration = d
+            }
+            session = TrialSession(start: ProcessInfo.processInfo.systemUptime, duration: duration) { [weak self] _ in
+                self?.finishStop()
+            }
+            // 非常停止キー: イベントタップでキーボードを見張る（押し続けのキーは EventCore がその場で全部離す）。
+            // 終了処理はタップの外（次の周回）で行う。
             state.engine.emergencyStopKeyCode = EmergencyHotKey.stopKeyCode
-            state.engine.onEmergencyStop = { [weak self] in self?.stopNow() }
+            state.engine.onEmergencyStop = { [weak self] in
+                DispatchQueue.main.async { self?.session?.stop(.emergencyKey) }
+            }
         }
         state.startEngineIfPossible()
         state.startPolling()
 
         switch mode {
         case .observe:
-            // 観察モード: 読むだけ。アクセシビリティは求めず、観察の窓を出す（入力監視の案内も窓の中）
-            hotKey.register()
+            // 観察モード: 読むだけ。アクセシビリティは求めず、観察の窓を出す（入力監視の案内も窓の中）。
+            // ⌃⌥⌘S はホットキーとして登録しない（ほかのアプリにもそのまま届く）。止めるのはキーボードの見張りで行う。
             openObservationWindow()
         case .trial:
             hotKey.register()
@@ -98,15 +110,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - 観察モード・お試しモード
 
-    /// 非常停止（メニューの「今すぐ止める」・⌃⌥⌘S・お試しの時間切れ）
-    private var stopping = false
-
+    /// メニューの「今すぐ止める」・観察の窓の「やめる」
     @objc private func stopNow() {
-        // ホットキーとイベントタップの両方から呼ばれることがあるので 1 回だけ
-        guard !stopping else { return }
-        stopping = true
+        if let session {
+            session.stop(.menu)
+        } else {
+            finishStop()
+        }
+    }
+
+    /// 止める処理の本体（TrialSession から 1 回だけ呼ばれる）: キーを全部離してから終了する。
+    private func finishStop() {
         trialTimer?.invalidate()
-        state.engine.stop()
+        state.engine.stop()   // EventCore.releaseEverything で押し続けのキーと修飾キーを全部離す
         hotKey.unregister()
         NSApp.terminate(nil)
         // 何かの理由で通常の終了が進まなくても、0.5 秒後には必ず終わる（キーはすでに離してある）
@@ -114,21 +130,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func startTrialTimer() {
-        var duration = RunMode.trialDuration
-        if AppState.isTestMode, let s = ProcessInfo.processInfo.environment["MVB_TRIAL_SECONDS"], let d = Double(s) {
-            duration = d
-        }
-        trialEnd = Date().addingTimeInterval(duration)
+        guard let session else { return }
         let overlay = TrialOverlay()
         trialOverlay = overlay
-        overlay.show(remaining: duration)
+        overlay.show(remaining: session.remaining(now: ProcessInfo.processInfo.systemUptime))
         trialTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let remaining = self.trialEnd.timeIntervalSinceNow
-            if remaining <= 0 {
-                self.stopNow()
-            } else {
-                self.trialOverlay?.show(remaining: remaining)
+            guard let self, let session = self.session else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            session.tick(now: now)
+            if !session.isStopped {
+                self.trialOverlay?.show(remaining: session.remaining(now: now))
             }
         }
         RunLoop.main.add(trialTimer!, forMode: .common)
@@ -195,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if mode == .observe {
             status = "観察中（何も変更しません）"
         } else if mode == .trial {
-            status = TrialCountdown.label(remaining: trialEnd.timeIntervalSinceNow)
+            status = TrialCountdown.label(remaining: session?.remaining(now: ProcessInfo.processInfo.systemUptime) ?? 0)
         } else if !state.config.enabled {
             status = "停止中"
         } else {

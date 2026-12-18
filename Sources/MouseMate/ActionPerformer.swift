@@ -82,36 +82,15 @@ final class ActionPerformer {
         press(s, down: false, arrow: arrow)
     }
 
-    /// ショートカットを押す（down=true）／離す（down=false）。修飾キーも順番どおりに押し・離しする。
+    /// ショートカットを押す（down=true）／離す（down=false）。修飾キーも順番どおりに押し・離しする（並びは MouseCore の KeySequence）。
     func press(_ s: Shortcut, down: Bool, arrow: Bool = false) {
-        let modKeys = Self.modifierKeys.filter { s.modifiers.contains($0.mod) }
-        var flags = CGEventFlags(rawValue: s.modifiers.rawValue)
-        if arrow || Self.isArrow(s.keyCode) {
-            flags.insert(.maskSecondaryFn)
-            flags.insert(.maskNumericPad)
-        }
-        if down {
-            var current = CGEventFlags()
-            for m in modKeys {
-                current.insert(CGEventFlags(rawValue: m.mod.rawValue))
-                postKey(m.code, down: true, flags: current, modifierKey: true)
-            }
-            postKey(s.keyCode, down: true, flags: flags)
-        } else {
-            postKey(s.keyCode, down: false, flags: flags)
-            var current = CGEventFlags(rawValue: s.modifiers.rawValue)
-            for m in modKeys.reversed() {
-                current.remove(CGEventFlags(rawValue: m.mod.rawValue))
-                postKey(m.code, down: false, flags: current, modifierKey: true)
-            }
-        }
+        KeySequence.press(s, down: down, arrow: arrow).forEach(send)
     }
 
-    private static let modifierKeys: [(mod: ModifierSet, code: UInt16)] = [
-        (.control, 59), (.option, 58), (.shift, 56), (.command, 55),
-    ]
-
-    private static func isArrow(_ code: UInt16) -> Bool { (123...126).contains(code) }
+    /// キーイベントを 1 つ送る。
+    func send(_ k: KeyEvent) {
+        postKey(k.keyCode, down: k.down, flags: CGEventFlags(rawValue: k.flags), modifierKey: k.isModifierKey)
+    }
 
     private func postKey(_ code: UInt16, down: Bool, flags: CGEventFlags, modifierKey: Bool = false) {
         guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }

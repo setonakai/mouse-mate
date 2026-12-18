@@ -7,15 +7,31 @@ import MouseCore
 /// - ボタンの押し・離し: HID（入力監視の許可）から受け取る。HID が使えないときは通常のイベントから受け取る。
 /// - イベントタップ（アクセシビリティの許可）: 割り当てたボタンの元のイベントを止める、ドラッグ量を測る、スクロールを書き換える。
 /// - 割り当てが無いボタン・左右ボタン・キーボードには一切手を出さない。
-final class EventEngine {
-    var config: AppConfig {
-        didSet { configDidChange(from: oldValue) }
-    }
+final class EventEngine: EventOutput {
+    /// 判断の中心（MouseCore。単体テストあり）。ここは macOS のイベントとのつなぎ役。
+    let core: EventCore
 
-    /// ボタン（3 番以降）が押されたときに番号を知らせる（設定画面の「最後に押されたボタン」用）。
-    var onButtonSeen: ((Int) -> Void)?
-    /// 設定画面で「ボタンを押して追加」を待っている間だけ入る。押されたボタンは動作させずにここへ渡す。
-    var captureHandler: ((Int) -> Void)?
+    var config: AppConfig {
+        get { core.config }
+        set { core.config = newValue }
+    }
+    var onButtonSeen: ((Int) -> Void)? {
+        get { core.onButtonSeen } set { core.onButtonSeen = newValue }
+    }
+    var captureHandler: ((Int) -> Void)? {
+        get { core.captureHandler } set { core.captureHandler = newValue }
+    }
+    var onObservation: ((String) -> Void)? {
+        get { core.onObservation } set { core.onObservation = newValue }
+    }
+    /// 非常停止キー（⌃⌥⌘S）が押されたとき。設定されているときだけキーボードも見張る（start より前に設定すること）。
+    var onEmergencyStop: (() -> Void)? {
+        get { core.onEmergencyStop } set { core.onEmergencyStop = newValue }
+    }
+    var emergencyStopKeyCode: UInt16 {
+        get { core.emergencyStopKeyCode } set { core.emergencyStopKeyCode = newValue }
+    }
+    var mayChangeEvents: Bool { core.mayChangeEvents }
 
     private let performer = ActionPerformer()
     private let hid = HIDButtonMonitor()
@@ -23,32 +39,23 @@ final class EventEngine {
     private var tap: CFMachPort?
     private var tapSource: CFRunLoopSource?
 
-    private var machines: [Int: ButtonStateMachine] = [:]
-    private var timers: [Int: DispatchWorkItem] = [:]
-    /// 押している間押し続けているショートカット（離すときに同じものを離すため）
-    private var heldShortcuts: [Int: Shortcut] = [:]
-    private var lastZoomTime: TimeInterval = 0
-
     private(set) var isTapRunning = false
     var isHIDRunning: Bool { hid.isRunning }
 
     private let useHID: Bool
-    /// false（観察モード）のときは、イベントを止めない・書き換えない・キーを送らない。読むだけ。
-    let mayChangeEvents: Bool
-    /// 観察モードで「本番なら何をするか」を知らせる
-    var onObservation: ((String) -> Void)?
-    /// 非常停止キー（⌃⌥⌘S）が押されたとき。設定されているときだけキーボードも見張る（start より前に設定すること）。
-    var onEmergencyStop: (() -> Void)?
-    var emergencyStopKeyCode: UInt16 = EmergencyStop.keyCode
-    private var lastScrollObservation: TimeInterval = 0
 
     init(config: AppConfig, useHID: Bool = true, mayChangeEvents: Bool = true) {
-        self.config = config
         self.useHID = useHID
-        self.mayChangeEvents = mayChangeEvents
-        rebuildMachines()
+        core = EventCore(config: config, mayChangeEvents: mayChangeEvents, output: nil,
+                         doubleClickInterval: NSEvent.doubleClickInterval,
+                         schedule: { delay, fire in
+                             let item = DispatchWorkItem(block: fire)
+                             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+                             return { item.cancel() }
+                         })
+        core.output = self
         hid.onButton = { [weak self] number, down in
-            self?.handleButton(number, down: down, fromHID: true)
+            self?.core.button(number, down: down)
         }
         hid.onDeviceRemoved = { [weak self] in self?.releaseEverything() }
         observeSystemEvents()
@@ -114,13 +121,13 @@ final class EventEngine {
     }
 
     private func createTap() {
-        let types: [CGEventType] = [.otherMouseDown, .otherMouseUp, .otherMouseDragged,
+        var types: [CGEventType] = [.otherMouseDown, .otherMouseUp, .otherMouseDragged,
                                     .mouseMoved, .leftMouseDragged, .rightMouseDragged, .scrollWheel]
-        var allTypes = types
-        if onEmergencyStop != nil { allTypes.append(.keyDown) }
-        let mask = allTypes.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        if onEmergencyStop != nil { types.append(.keyDown) }
+        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                        // 観察モードは読むだけのタップ（イベントを止めたり書き換えたりできない）
                                         options: mayChangeEvents ? .defaultTap : .listenOnly,
                                         eventsOfInterest: mask,
                                         callback: { _, type, event, refcon in
@@ -139,7 +146,7 @@ final class EventEngine {
         isTapRunning = true
     }
 
-    // MARK: - イベントタップ
+    // MARK: - イベントタップ（CGEvent と EventCore のつなぎ）
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         switch type {
@@ -152,174 +159,57 @@ final class EventEngine {
         }
         if event.isSynthesizedByUs { return Unmanaged.passUnretained(event) }
 
+        let verdict: TapVerdict
         switch type {
         case .keyDown:
-            let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
-            if let stop = onEmergencyStop,
-               EmergencyStop.matches(keyCode: code, flags: event.flags.rawValue, stopKeyCode: emergencyStopKeyCode) {
-                // 押し続けのキーをすぐ離してから、終了は次の周回で（タップの中で終了処理をしない）
-                releaseEverything()
-                DispatchQueue.main.async { stop() }
-                return mayChangeEvents ? nil : Unmanaged.passUnretained(event)
-            }
-            return Unmanaged.passUnretained(event)
+            verdict = core.keyDown(keyCode: UInt16(event.getIntegerValueField(.keyboardEventKeycode)),
+                                   flags: event.flags.rawValue)
 
         case .otherMouseDown, .otherMouseUp:
             let number = Int(event.getIntegerValueField(.mouseEventButtonNumber)) + 1
-            let down = type == .otherMouseDown
             if !hid.isRunning {
                 // HID が使えないときは、こちらで押し・離しを判定する
-                handleButton(number, down: down, fromHID: false)
+                core.button(number, down: type == .otherMouseDown)
             }
-            if captureHandler != nil && number >= 3 { return nil }
-            if !mayChangeEvents { return Unmanaged.passUnretained(event) }
-            return isManaged(number) ? nil : Unmanaged.passUnretained(event)
+            verdict = core.buttonEventVerdict(number)
 
         case .otherMouseDragged:
             let number = Int(event.getIntegerValueField(.mouseEventButtonNumber)) + 1
-            feedDrag(event)
-            if mayChangeEvents && isManaged(number) {
-                // 元のボタンは止めているので、アプリには普通のマウス移動として見せる
-                event.type = .mouseMoved
-            }
-            return Unmanaged.passUnretained(event)
+            verdict = core.moved(dx: Double(event.getIntegerValueField(.mouseEventDeltaX)),
+                                 dy: Double(event.getIntegerValueField(.mouseEventDeltaY)),
+                                 draggingButton: number)
 
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
-            feedDrag(event)
-            return Unmanaged.passUnretained(event)
+            verdict = core.moved(dx: Double(event.getIntegerValueField(.mouseEventDeltaX)),
+                                 dy: Double(event.getIntegerValueField(.mouseEventDeltaY)))
 
         case .scrollWheel:
-            return handleScroll(event)
+            verdict = core.scroll(vertical: event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1),
+                                  horizontal: event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2),
+                                  flags: event.flags.rawValue,
+                                  isContinuous: event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0,
+                                  now: ProcessInfo.processInfo.systemUptime)
 
         default:
-            return Unmanaged.passUnretained(event)
+            verdict = .pass
         }
-    }
 
-    private func isManaged(_ number: Int) -> Bool {
-        guard config.enabled, number >= 3, let b = config.button(number) else { return false }
-        return b.hasAnyAction
-    }
-
-    private func feedDrag(_ event: CGEvent) {
-        guard config.enabled else { return }
-        let dx = Double(event.getIntegerValueField(.mouseEventDeltaX))
-        let dy = Double(event.getIntegerValueField(.mouseEventDeltaY))
-        guard dx != 0 || dy != 0 else { return }
-        for (number, m) in machines where m.state == .pressed {
-            apply(m.drag(dx: dx, dy: dy), button: number)
-        }
-    }
-
-    // MARK: - ボタン
-
-    private func handleButton(_ number: Int, down: Bool, fromHID: Bool) {
-        // 左右ボタンには手を出さない
-        guard number >= 3 else { return }
-        if down {
-            onButtonSeen?(number)
-            if let capture = captureHandler {
-                capture(number)
-                return
-            }
-        }
-        guard config.enabled else { return }
-        guard isManaged(number), let m = machines[number] else {
-            if down && !mayChangeEvents { onObservation?(ObservationText.unassigned(button: number)) }
-            return
-        }
-        apply(down ? m.down() : m.up(), button: number)
-    }
-
-    private func apply(_ effects: [ButtonEffect], button number: Int) {
-        guard let b = config.button(number) else { return }
-        for effect in effects {
-            if !mayChangeEvents {
-                // 観察モード: 本番ならすることを知らせるだけ。タイマーは判定のために本番と同じく動かす。
-                if let text = ObservationText.describe(effect: effect, button: b) { onObservation?(text) }
-                switch effect {
-                case .scheduleTimer, .cancelTimer: break
-                default: continue
-                }
-            }
-            switch effect {
-            case .perform(let trigger):
-                if let action = b.action(for: trigger) {
-                    performer.perform(action, buttonNumber: number)
-                }
-            case .holdBegin:
-                if let s = b.holdAction?.shortcut {
-                    heldShortcuts[number] = s
-                    performer.press(s, down: true)
-                }
-            case .holdEnd:
-                if let s = heldShortcuts.removeValue(forKey: number) {
-                    performer.press(s, down: false)
-                }
-            case .passthroughClick:
-                performer.click(buttonNumber: number)
-            case .scheduleTimer(let delay):
-                timers[number]?.cancel()
-                let item = DispatchWorkItem { [weak self] in
-                    guard let self, let m = self.machines[number] else { return }
-                    self.timers[number] = nil
-                    self.apply(m.timerFired(), button: number)
-                }
-                timers[number] = item
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
-            case .cancelTimer:
-                timers.removeValue(forKey: number)?.cancel()
-            }
-        }
-    }
-
-    // MARK: - スクロール
-
-    private func handleScroll(_ event: CGEvent) -> Unmanaged<CGEvent>? {
-        guard config.enabled else { return Unmanaged.passUnretained(event) }
-        let s = config.scroll
-        let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
-        let v = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
-        let h = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
-        let flags = event.flags.rawValue
-
-        let decision = ScrollLogic.decide(vertical: v, horizontal: h, flags: flags, isContinuous: isContinuous, config: s)
-        if !mayChangeEvents {
-            // 観察モード: スクロールは変えずに、本番ならどうするかを（間引いて）知らせる
-            let now = ProcessInfo.processInfo.systemUptime
-            if let text = ObservationText.describe(scroll: decision), now - lastScrollObservation > 0.5 {
-                lastScrollObservation = now
-                onObservation?(text)
-            }
-            return Unmanaged.passUnretained(event)
-        }
-        switch decision {
+        // 観察モードでは、念のためどの答えでもそのまま通す（読むだけのタップなので、そもそも変えられない）
+        guard mayChangeEvents else { return Unmanaged.passUnretained(event) }
+        switch verdict {
         case .pass:
             return Unmanaged.passUnretained(event)
-
-        case .modify:
+        case .swallow:
+            return nil
+        case .passAsMouseMoved:
+            // 元のボタンは止めているので、アプリには普通のマウス移動として見せる
+            event.type = .mouseMoved
+            return Unmanaged.passUnretained(event)
+        case .rewriteScroll:
             rewrite(event, fields: (.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2), integer: true)
             rewrite(event, fields: (.scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2), integer: false)
             rewrite(event, fields: (.scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2), integer: true)
             return Unmanaged.passUnretained(event)
-
-        case .smooth(let sv, let sh):
-            scroller.smoothness = s.smoothness
-            // 修飾キー（横スクロール用など）はアプリに渡さない。⇧ を押したまま縦→横にした場合に二重で横にならないように。
-            var passFlags = event.flags
-            if s.horizontalEnabled, ModifierSet(flags: flags) == s.horizontalModifier {
-                passFlags.remove(CGEventFlags(rawValue: s.horizontalModifier.rawValue))
-            }
-            scroller.add(vertical: sv, horizontal: sh, speed: s.speed, flags: passFlags)
-            return nil
-
-        case .zoom(let direction):
-            let now = ProcessInfo.processInfo.systemUptime
-            if now - lastZoomTime > 0.06 {
-                lastZoomTime = now
-                performer.zoom(direction)
-            }
-            return nil
         }
     }
 
@@ -336,37 +226,41 @@ final class EventEngine {
         }
     }
 
-    // MARK: - 設定の変更
-
-    private func configDidChange(from old: AppConfig) {
-        if old.buttons != config.buttons || old.longPressDuration != config.longPressDuration
-            || old.gestureThreshold != config.gestureThreshold || old.enabled != config.enabled
-            || old.maxHoldDuration != config.maxHoldDuration {
-            releaseEverything()
-            rebuildMachines()
-        }
-        if !config.enabled || !config.scroll.smoothEnabled { scroller.stop() }
-    }
-
-    private func rebuildMachines() {
-        machines = [:]
-        for b in config.buttons where b.hasAnyAction {
-            machines[b.buttonNumber] = ButtonStateMachine(
-                config: b,
-                doubleClickInterval: NSEvent.doubleClickInterval,
-                longPressDuration: config.longPressDuration,
-                gestureThreshold: config.gestureThreshold,
-                maxHoldDuration: config.maxHoldDuration)
-        }
-    }
-
-    /// 押しっぱなしのキーやタイマーを全部片付ける（無効化・終了・設定変更のとき）。
+    /// 押しっぱなしのキー（修飾キーを含む）やタイマーを全部片付ける（無効化・終了・非常停止・設定変更のとき）。
     func releaseEverything() {
-        for (_, item) in timers { item.cancel() }
-        timers.removeAll()
-        for (_, m) in machines { _ = m.reset() }
-        for (_, s) in heldShortcuts { performer.press(s, down: false) }
-        heldShortcuts.removeAll()
+        core.releaseEverything()
+        scroller.stop()
+    }
+
+    // MARK: - EventOutput（EventCore からの頼みを実際に行う）
+
+    func perform(_ action: ActionConfig, buttonNumber: Int) {
+        guard mayChangeEvents else { return }
+        performer.perform(action, buttonNumber: buttonNumber)
+    }
+
+    func send(_ key: KeyEvent) {
+        guard mayChangeEvents else { return }
+        performer.send(key)
+    }
+
+    func click(buttonNumber: Int) {
+        guard mayChangeEvents else { return }
+        performer.click(buttonNumber: buttonNumber)
+    }
+
+    func zoom(_ direction: Int) {
+        guard mayChangeEvents else { return }
+        performer.zoom(direction)
+    }
+
+    func smoothScroll(vertical: Double, horizontal: Double, speed: Double, smoothness: Double, flags: UInt64) {
+        guard mayChangeEvents else { return }
+        scroller.smoothness = smoothness
+        scroller.add(vertical: vertical, horizontal: horizontal, speed: speed, flags: CGEventFlags(rawValue: flags))
+    }
+
+    func stopSmoothScroll() {
         scroller.stop()
     }
 }

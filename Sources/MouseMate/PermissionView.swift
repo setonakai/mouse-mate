@@ -1,3 +1,4 @@
+import MouseCore
 import SwiftUI
 
 /// 許可が足りないときに出す案内（日本語）。
@@ -6,16 +7,19 @@ struct PermissionView: View {
     let relaunch: () -> Void
     let close: () -> Void
 
+    /// 文はモードごと（本番・お試し・観察）に MouseCore の PermissionGuide で決める
+    private let guide = PermissionGuide.forMode(AppState.mode)
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("マウスボタンを使うための許可をお願いします").font(.title2).bold()
-            Text("このアプリは、マウスのボタンやホイールの動きを受け取って、設定した動作に置きかえます。そのために macOS の 2 つの許可が必要です。インターネットへの通信はしません。")
+            Text(guide.title).font(.title2).bold()
+            Text(guide.intro)
                 .fixedSize(horizontal: false, vertical: true)
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
-if AppState.mode.needsAccessibility {
-                                        PermissionRow(title: "1. アクセシビリティ", granted: state.accessibilityGranted,
+                    if guide.needsAccessibility {
+                    PermissionRow(title: "1. アクセシビリティ", granted: state.accessibilityGranted,
                                   purpose: "ボタンの元の動きを止める・キーを押したことにする・スクロールを書き換えるために使います。",
                                   open: {
                                       Permissions.requestAccessibility()
@@ -23,7 +27,7 @@ if AppState.mode.needsAccessibility {
                                   })
                     Divider()
                     }
-                    PermissionRow(title: "2. 入力監視", granted: state.inputMonitoringGranted,
+                    PermissionRow(title: guide.needsAccessibility ? "2. 入力監視" : "入力監視", granted: state.inputMonitoringGranted,
                                   purpose: "サイドボタンなど、マウスのボタンの信号を受け取るために使います。",
                                   open: {
                                       Permissions.requestInputMonitoring()
@@ -35,10 +39,10 @@ if AppState.mode.needsAccessibility {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("やり方").bold()
-                Text("①「システム設定を開く」を押す\n② 一覧の「MouseMate」をオンにする（一覧に無いときは「＋」から /Applications/MouseMate.app を選ぶ）\n③ Mac のパスワードや Touch ID を求められたら入力する\n④ 両方に ✓ が付くと、自動で動き始めます")
+                Text(guide.numberedSteps)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("入力監視をオンにしたあと「アプリを終了して再度開く」と出たら、そのとおりにするか、下の「アプリを再起動」を押してください。")
+                Text(guide.relaunchNote)
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

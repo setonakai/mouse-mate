@@ -9,6 +9,16 @@ final class AppState: ObservableObject {
 
     /// 動作確認用（MVB_TEST_MODE=1）。設定は別の場所に置き、ログイン項目は触らず、HID を使わない。
     static let isTestMode = ProcessInfo.processInfo.environment["MVB_TEST_MODE"] == "1"
+    /// 本番・観察モード・お試しモード（起動時の引数 --observe / --trial で決まる）
+    /// お試し用アプリ（build/MouseMateTrial.app）は、引数が無くても本番としては動かさない（自動起動の登録などを防ぐ）。
+    static let mode: RunMode = {
+        let m = RunMode.from(arguments: CommandLine.arguments)
+        if isTrialBundle && m == .normal { return .trial }
+        return m
+    }()
+    static let isTrialBundle = (Bundle.main.bundleIdentifier ?? "").hasSuffix(".trial")
+    static let allBundleIDs = ["io.github.setonakai.MouseMate", "io.github.setonakai.MouseMate.trial"]
+
     static let defaults: UserDefaults = isTestMode
         ? (UserDefaults(suiteName: "io.github.setonakai.MouseMate.test") ?? .standard)
         : .standard
@@ -27,6 +37,8 @@ final class AppState: ObservableObject {
     @Published var engineRunning = false
     @Published var conflictingApp: String?
     @Published var launchAtLogin = false
+    /// 観察モードで表示する「本番なら何をするか」の記録（新しいものが先頭）
+    @Published var observations: [(time: Date, text: String)] = []
 
     let engine: EventEngine
     private var pollTimer: Timer?
@@ -41,7 +53,15 @@ final class AppState: ObservableObject {
             loaded = AppConfig()
         }
         config = loaded
-        engine = EventEngine(config: loaded, useHID: !Self.isTestMode)
+        engine = EventEngine(config: loaded, useHID: !Self.isTestMode, mayChangeEvents: Self.mode.mayChangeEvents)
+        engine.onObservation = { [weak self] text in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.observations.insert((Date(), text), at: 0)
+                if self.observations.count > 30 { self.observations.removeLast(self.observations.count - 30) }
+                if Self.isTestMode { print("OBSERVE: \(text)"); fflush(stdout) }
+            }
+        }
         engine.onButtonSeen = { [weak self] n in
             DispatchQueue.main.async { self?.lastButtonSeen = n }
         }
@@ -49,11 +69,15 @@ final class AppState: ObservableObject {
     }
 
     /// 旧名「MouseVoiceButton」のときの設定があれば、初回だけ引き継ぐ。
+    /// 本番では、設定が無ければお試し用アプリで作った設定も引き継ぐ。
     private static func migrateFromOldName() {
-        guard !isTestMode, defaults.data(forKey: configKey) == nil,
-              let old = UserDefaults(suiteName: "io.github.setonakai.MouseVoiceButton"),
-              let data = old.data(forKey: configKey) else { return }
-        defaults.set(data, forKey: configKey)
+        guard !isTestMode, !isTrialBundle, defaults.data(forKey: configKey) == nil else { return }
+        for domain in ["io.github.setonakai.MouseVoiceButton", "io.github.setonakai.MouseMate.trial"] {
+            if let data = UserDefaults(suiteName: domain)?.data(forKey: configKey) {
+                defaults.set(data, forKey: configKey)
+                return
+            }
+        }
     }
 
     private func save() {
@@ -86,7 +110,8 @@ final class AppState: ObservableObject {
     /// 許可が増えたら動かし、途中で外されたら（押しっぱなしのキーを離してから）止める。
     func applyPermissionPolicy() {
         let commands = PermissionPolicy.commands(
-            accessibility: accessibilityGranted, inputMonitoring: inputMonitoringGranted,
+            // 観察モードは読むだけなので、アクセシビリティは無くてよい
+            accessibility: accessibilityGranted || !Self.mode.needsAccessibility, inputMonitoring: inputMonitoringGranted,
             tapRunning: engine.isTapRunning, hidRunning: engine.isHIDRunning)
         for c in commands {
             switch c {
@@ -97,6 +122,11 @@ final class AppState: ObservableObject {
             case .startHID: engine.startHID()
             }
         }
+    }
+
+    /// このモードで必要な許可がそろっているか
+    var requiredPermissionsGranted: Bool {
+        inputMonitoringGranted && (accessibilityGranted || !Self.mode.needsAccessibility)
     }
 
     func refreshPermissions() {
@@ -140,6 +170,8 @@ final class AppState: ObservableObject {
     }
 
     func setLaunchAtLogin(_ on: Bool) {
+        // 観察モード・お試しモードでは、ログイン時の自動起動を一切触らない
+        guard Self.mode.mayRegisterLoginItem, !Self.isTestMode else { return }
         do {
             if on {
                 try SMAppService.mainApp.register()
@@ -155,7 +187,7 @@ final class AppState: ObservableObject {
     /// 初めて起動したときだけ、ログイン時に起動するよう登録する。
     func registerLoginItemOnFirstLaunch() {
         let key = "didRegisterLoginItem"
-        guard !Self.isTestMode else { return }
+        guard !Self.isTestMode, Self.mode.mayRegisterLoginItem else { return }
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
         if SMAppService.mainApp.status != .enabled {

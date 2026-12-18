@@ -206,3 +206,49 @@ private let jisTable: [UInt16: (plain: String, shifted: String)] = [
     a.add(vertical: -1, horizontal: 0, at: 11, speed: 1)
     #expect(a.remainingV < 0)
 }
+
+@Test func runModes() {
+    #expect(RunMode.from(arguments: ["app"]) == .normal)
+    #expect(RunMode.from(arguments: ["app", "--observe"]) == .observe)
+    #expect(RunMode.from(arguments: ["app", "--trial"]) == .trial)
+    // 観察モード: 読むだけ・アクセシビリティ不要・自動起動しない
+    #expect(RunMode.observe.mayChangeEvents == false)
+    #expect(RunMode.observe.needsAccessibility == false)
+    #expect(RunMode.observe.mayRegisterLoginItem == false)
+    // お試しモード: 本番と同じ動き・自動起動しない
+    #expect(RunMode.trial.mayChangeEvents == true)
+    #expect(RunMode.trial.needsAccessibility == true)
+    #expect(RunMode.trial.mayRegisterLoginItem == false)
+    #expect(RunMode.normal.mayRegisterLoginItem == true)
+    #expect(RunMode.trialDuration == 600)
+}
+
+@Test func trialCountdownLabel() {
+    #expect(TrialCountdown.label(remaining: 600) == "お試し中・残り 10 分")
+    #expect(TrialCountdown.label(remaining: 541) == "お試し中・残り 10 分")
+    #expect(TrialCountdown.label(remaining: 60) == "お試し中・残り 1 分")
+    #expect(TrialCountdown.label(remaining: 59.2) == "お試し中・残り 60 秒")
+    #expect(TrialCountdown.label(remaining: -3) == "お試し中・残り 0 秒")
+}
+
+@Test func observationTexts() {
+    let side = ButtonConfig(buttonNumber: 5, actions: [
+        .longPress: ActionConfig(kind: .missionControl),
+        .click: ActionConfig(kind: .shortcut, shortcut: cmdSlash),
+    ])
+    #expect(ObservationText.describe(effect: .perform(.longPress), button: side)
+            == "ボタン5（サイドボタン 奥）を長押し → Mission Control")
+    #expect(ObservationText.describe(effect: .perform(.click), button: side)
+            == "ボタン5（サイドボタン 奥）をクリック → ⌘/ を1回押す")
+    #expect(ObservationText.describe(effect: .scheduleTimer(1), button: side) == nil)
+
+    let hold = ButtonConfig(buttonNumber: 5, actions: [.click: ActionConfig(kind: .shortcut, shortcut: cmdSlash, holdWhilePressed: true)])
+    #expect(ObservationText.describe(effect: .holdBegin, button: hold) == "ボタン5（サイドボタン 奥）を押した → ⌘/ を押し続ける（離すまで）")
+    #expect(ObservationText.describe(effect: .holdEnd, button: hold)?.contains("⌘/ を離す") == true)
+    #expect(ObservationText.describe(effect: .passthroughClick, button: hold)?.contains("元のクリックをそのまま送る") == true)
+    #expect(ObservationText.unassigned(button: 3) == "中ボタン（ホイール押し込み）を押した → 割り当てなし（今までどおり）")
+
+    #expect(ObservationText.describe(scroll: .pass) == nil)
+    #expect(ObservationText.describe(scroll: .zoom(1)) == "修飾キー＋ホイール → 拡大（⌘+）")
+    #expect(ObservationText.describe(scroll: .modify(vertical: -3, horizontal: 0)) == "ホイール → 向きを変えて送る（縦 -3・横 0）")
+}

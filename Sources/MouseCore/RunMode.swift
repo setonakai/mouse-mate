@@ -1,0 +1,112 @@
+import Foundation
+
+/// アプリの動かし方。
+public enum RunMode: String, Sendable {
+    /// 本番（/Applications に入れて使う）
+    case normal
+    /// 観察モード: 何も変えず、「本番なら何をするか」を表示するだけ
+    case observe
+    /// お試しモード: 本番と同じ動きを短時間だけ。自動起動の登録はしない
+    case trial
+
+    public static func from(arguments: [String]) -> RunMode {
+        if arguments.contains("--observe") { return .observe }
+        if arguments.contains("--trial") { return .trial }
+        return .normal
+    }
+
+    public var launchArguments: [String] {
+        switch self {
+        case .normal: return []
+        case .observe: return ["--observe"]
+        case .trial: return ["--trial"]
+        }
+    }
+
+    /// ログイン時の自動起動に登録してよいか（本番だけ）
+    public var mayRegisterLoginItem: Bool { self == .normal }
+    /// キーを送る・イベントを止める・書き換えるか（観察モードではしない）
+    public var mayChangeEvents: Bool { self != .observe }
+    /// アクセシビリティの許可が必要か（観察モードは読むだけなので不要）
+    public var needsAccessibility: Bool { self != .observe }
+
+    /// お試しモードで自動終了するまでの時間（秒）
+    public static let trialDuration: TimeInterval = 10 * 60
+
+    public var title: String {
+        switch self {
+        case .normal: return "MouseMate"
+        case .observe: return "MouseMate 観察モード"
+        case .trial: return "MouseMate お試しモード"
+        }
+    }
+}
+
+/// お試しモードの残り時間の表示。
+public enum TrialCountdown {
+    public static func label(remaining: TimeInterval) -> String {
+        let r = max(0, remaining)
+        if r >= 60 {
+            return "お試し中・残り \(Int((r / 60).rounded(.up))) 分"
+        }
+        return "お試し中・残り \(Int(r.rounded(.up))) 秒"
+    }
+}
+
+/// 観察モードで「本番なら何をするか」を日本語にする。
+public enum ObservationText {
+    public static func describe(action: ActionConfig) -> String {
+        switch action.kind {
+        case .shortcut:
+            let s = action.shortcut?.displayString ?? "（未登録のショートカット）"
+            return action.holdWhilePressed ? "\(s) を押し続ける" : "\(s) を1回押す"
+        case .doNothing:
+            return "何もしない（元のボタンの動きも止める）"
+        default:
+            return action.kind.title
+        }
+    }
+
+    /// ボタンの判定結果 1 つを文にする。タイマーなど利用者に関係ないものは nil。
+    public static func describe(effect: ButtonEffect, button: ButtonConfig) -> String? {
+        let name = ButtonConfig.displayName(for: button.buttonNumber)
+        switch effect {
+        case .perform(let trigger):
+            guard let a = button.action(for: trigger) else { return nil }
+            var tapAction = a
+            tapAction.holdWhilePressed = false
+            return "\(name)を\(trigger.title) → \(describe(action: tapAction))"
+        case .holdBegin:
+            let s = button.holdAction?.shortcut?.displayString ?? "キー"
+            return "\(name)を押した → \(s) を押し続ける（離すまで）"
+        case .holdEnd:
+            let s = button.holdAction?.shortcut?.displayString ?? "キー"
+            return "\(name)を離した（または安全装置）→ \(s) を離す"
+        case .passthroughClick:
+            return "\(name)をクリック → 割り当てが無いので、元のクリックをそのまま送る"
+        case .scheduleTimer, .cancelTimer:
+            return nil
+        }
+    }
+
+    public static func unassigned(button number: Int) -> String {
+        "\(ButtonConfig.displayName(for: number))を押した → 割り当てなし（今までどおり）"
+    }
+
+    public static func describe(scroll: ScrollDecision) -> String? {
+        switch scroll {
+        case .pass:
+            return nil
+        case .modify(let v, let h):
+            return "ホイール → 向きを変えて送る（縦 \(fmt(v))・横 \(fmt(h))）"
+        case .smooth(let v, let h):
+            return "ホイール → なめらかスクロール（縦 \(fmt(v))・横 \(fmt(h))）"
+        case .zoom(let d):
+            return d > 0 ? "修飾キー＋ホイール → 拡大（⌘+）" : "修飾キー＋ホイール → 縮小（⌘-）"
+        }
+    }
+
+    private static func fmt(_ x: Double) -> String {
+        x == x.rounded() ? String(Int(x)) : String(format: "%.1f", x)
+    }
+}

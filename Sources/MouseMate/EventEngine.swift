@@ -33,10 +33,16 @@ final class EventEngine {
     var isHIDRunning: Bool { hid.isRunning }
 
     private let useHID: Bool
+    /// false（観察モード）のときは、イベントを止めない・書き換えない・キーを送らない。読むだけ。
+    let mayChangeEvents: Bool
+    /// 観察モードで「本番なら何をするか」を知らせる
+    var onObservation: ((String) -> Void)?
+    private var lastScrollObservation: TimeInterval = 0
 
-    init(config: AppConfig, useHID: Bool = true) {
+    init(config: AppConfig, useHID: Bool = true, mayChangeEvents: Bool = true) {
         self.config = config
         self.useHID = useHID
+        self.mayChangeEvents = mayChangeEvents
         rebuildMachines()
         hid.onButton = { [weak self] number, down in
             self?.handleButton(number, down: down, fromHID: true)
@@ -110,7 +116,8 @@ final class EventEngine {
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                        options: .defaultTap, eventsOfInterest: mask,
+                                        options: mayChangeEvents ? .defaultTap : .listenOnly,
+                                        eventsOfInterest: mask,
                                         callback: { _, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }
             let engine = Unmanaged<EventEngine>.fromOpaque(refcon).takeUnretainedValue()
@@ -149,12 +156,13 @@ final class EventEngine {
                 handleButton(number, down: down, fromHID: false)
             }
             if captureHandler != nil && number >= 3 { return nil }
+            if !mayChangeEvents { return Unmanaged.passUnretained(event) }
             return isManaged(number) ? nil : Unmanaged.passUnretained(event)
 
         case .otherMouseDragged:
             let number = Int(event.getIntegerValueField(.mouseEventButtonNumber)) + 1
             feedDrag(event)
-            if isManaged(number) {
+            if mayChangeEvents && isManaged(number) {
                 // 元のボタンは止めているので、アプリには普通のマウス移動として見せる
                 event.type = .mouseMoved
             }
@@ -199,13 +207,25 @@ final class EventEngine {
                 return
             }
         }
-        guard config.enabled, isManaged(number), let m = machines[number] else { return }
+        guard config.enabled else { return }
+        guard isManaged(number), let m = machines[number] else {
+            if down && !mayChangeEvents { onObservation?(ObservationText.unassigned(button: number)) }
+            return
+        }
         apply(down ? m.down() : m.up(), button: number)
     }
 
     private func apply(_ effects: [ButtonEffect], button number: Int) {
         guard let b = config.button(number) else { return }
         for effect in effects {
+            if !mayChangeEvents {
+                // 観察モード: 本番ならすることを知らせるだけ。タイマーは判定のために本番と同じく動かす。
+                if let text = ObservationText.describe(effect: effect, button: b) { onObservation?(text) }
+                switch effect {
+                case .scheduleTimer, .cancelTimer: break
+                default: continue
+                }
+            }
             switch effect {
             case .perform(let trigger):
                 if let action = b.action(for: trigger) {
@@ -247,7 +267,17 @@ final class EventEngine {
         let h = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
         let flags = event.flags.rawValue
 
-        switch ScrollLogic.decide(vertical: v, horizontal: h, flags: flags, isContinuous: isContinuous, config: s) {
+        let decision = ScrollLogic.decide(vertical: v, horizontal: h, flags: flags, isContinuous: isContinuous, config: s)
+        if !mayChangeEvents {
+            // 観察モード: スクロールは変えずに、本番ならどうするかを（間引いて）知らせる
+            let now = ProcessInfo.processInfo.systemUptime
+            if let text = ObservationText.describe(scroll: decision), now - lastScrollObservation > 0.5 {
+                lastScrollObservation = now
+                onObservation?(text)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+        switch decision {
         case .pass:
             return Unmanaged.passUnretained(event)
 

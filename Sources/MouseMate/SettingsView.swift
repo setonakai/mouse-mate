@@ -244,8 +244,13 @@ private struct GeneralTab: View {
         Form {
             Section {
                 Toggle("このアプリの機能を使う", isOn: $state.config.enabled)
-                Toggle("Mac にログインしたときに自動で起動する", isOn: Binding(
-                    get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
+                if AppState.mode.mayRegisterLoginItem {
+                    Toggle("Mac にログインしたときに自動で起動する", isOn: Binding(
+                        get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
+                } else {
+                    Text("\(AppState.mode.title)では、ログイン時の自動起動には登録しません。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if state.loginItemNeedsApproval {
                     Text("「システム設定 > 一般 > ログイン項目と機能拡張」で、このアプリをオンにしてください。")
                         .font(.caption).foregroundStyle(.orange)

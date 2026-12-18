@@ -14,13 +14,15 @@ struct PermissionView: View {
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
-                    PermissionRow(title: "1. アクセシビリティ", granted: state.accessibilityGranted,
+if AppState.mode.needsAccessibility {
+                                        PermissionRow(title: "1. アクセシビリティ", granted: state.accessibilityGranted,
                                   purpose: "ボタンの元の動きを止める・キーを押したことにする・スクロールを書き換えるために使います。",
                                   open: {
                                       Permissions.requestAccessibility()
                                       Permissions.openAccessibilitySettings()
                                   })
                     Divider()
+                    }
                     PermissionRow(title: "2. 入力監視", granted: state.inputMonitoringGranted,
                                   purpose: "サイドボタンなど、マウスのボタンの信号を受け取るために使います。",
                                   open: {
@@ -44,7 +46,7 @@ struct PermissionView: View {
             HStack {
                 Button("アプリを再起動", action: relaunch)
                 Spacer()
-                Button(state.accessibilityGranted && state.inputMonitoringGranted ? "閉じる" : "あとで") { close() }
+                Button(state.requiredPermissionsGranted ? "閉じる" : "あとで") { close() }
                     .keyboardShortcut(.defaultAction)
             }
         }

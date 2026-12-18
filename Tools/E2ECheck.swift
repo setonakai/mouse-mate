@@ -1,6 +1,7 @@
 // E2ECheck: アプリ本体を「動作確認モード」で起動し、作り物のマウスイベントを送って、
 // アプリが期待どおりにキーやイベントを出すかを確かめる。
 // 使い方: swiftc Tools/E2ECheck.swift -o /tmp/E2ECheck && /tmp/E2ECheck build/MouseMate.app
+// ※ アプリを実際に起動し、本物のマウス入力を受け取るプロセスが動く。Mac の持ち主が自分で実行するときだけ使うこと。
 // 必要な許可: 実行するターミナルに「アクセシビリティ」と「入力監視」。
 // 安全のため、使うショートカットは普段使わない ⌃⌥⇧F17〜F19 で、送られたキーやイベントはここで止めてアプリには届けない。
 import AppKit
@@ -217,6 +218,69 @@ check("⇧＋ホイールで横スクロール（横に \(horizontal) ピクセ�
 
 proc2.terminate()
 pump(0.5)
+
+// --- 3 回目: 観察モード（何も変えず、本番ならすることを表示するだけ） ---
+UserDefaults(suiteName: suite)!.set(data, forKey: "config.v1")   // 1 回目と同じ割り当て
+UserDefaults(suiteName: suite)!.synchronize()
+func launch(_ args: [String], env: [String: String] = [:]) -> (Process, Pipe) {
+    let p = Process()
+    p.executableURL = proc.executableURL
+    p.arguments = args
+    p.environment = proc.environment!.merging(env) { $1 }
+    let out = Pipe()
+    p.standardOutput = out
+    try! p.run()
+    pump(2.0)
+    return (p, out)
+}
+func readAll(_ pipe: Pipe) -> String {
+    String(data: pipe.fileHandleForReading.availableData, encoding: .utf8) ?? ""
+}
+
+let (obs, obsOut) = launch(["--observe"])
+seen.removeAll()
+mouse(4, true); pump(0.3); mouse(4, false); pump(0.3)
+mouse(3, true); mouse(3, false); pump(0.3)
+wheel(3); pump(0.5)
+obs.terminate(); pump(0.5)
+let obsText = readAll(obsOut)
+check("観察モード: キーやクリックを一切送らない", !seen.contains { $0.marker == appMarker })
+check("観察モード: 割り当てたボタンの元のイベントを止めない",
+      seen.contains { $0.type == .otherMouseDown && $0.button == 3 && $0.marker == testMarker }
+      && seen.contains { $0.type == .otherMouseUp && $0.button == 3 && $0.marker == testMarker })
+check("観察モード: スクロールを書き換えない（3 のまま）", seen.contains { $0.type == .scrollWheel && $0.scroll == 3 })
+check("観察モード: 「⌃⌥⇧F19 を押し続ける」予定を表示", obsText.contains("F19 を押し続ける"))
+check("観察モード: 「離す」予定を表示", obsText.contains("F19 を離す"))
+check("観察モード: 割り当てなしの中ボタンも表示", obsText.contains("中ボタン（ホイール押し込み）を押した → 割り当てなし"))
+check("観察モード: スクロールの予定を表示", obsText.contains("ホイール → 向きを変えて送る"))
+
+// --- 4 回目: お試しモードの時間切れ（ここでは 2 秒）で、押し続けのキーを離して終わる ---
+let (trial, _) = launch(["--trial"], env: ["MVB_TRIAL_SECONDS": "2.5"])
+seen.removeAll()
+mouse(4, true); pump(0.3)
+check("お試しモード: 本番と同じく F19 を押す", keys(80, .keyDown).count == 1)
+pump(3.0)
+check("お試しモード: 時間切れで F19 を離す", keys(80, .keyUp).count == 1)
+check("お試しモード: 時間切れで終了する", !trial.isRunning)
+mouse(4, false); pump(0.3)
+if trial.isRunning { trial.terminate() }
+
+// --- 5 回目: 非常停止キー ⌃⌥⌘. ---
+let (trial2, _) = launch(["--trial"])
+seen.removeAll()
+mouse(4, true); pump(0.3)
+let period = CGKeyCode(keyCode(for: ".") ?? 47)
+for down in [true, false] {
+    let k = CGEvent(keyboardEventSource: nil, virtualKey: period, keyDown: down)!
+    k.flags = [.maskControl, .maskAlternate, .maskCommand]
+    k.post(tap: .cghidEventTap)
+    pump(0.1)
+}
+pump(1.0)
+check("非常停止キー ⌃⌥⌘. で F19 を離す", keys(80, .keyUp).count == 1)
+check("非常停止キー ⌃⌥⌘. で終了する", !trial2.isRunning)
+mouse(4, false); pump(0.3)
+if trial2.isRunning { trial2.terminate() }
 UserDefaults(suiteName: suite)!.removePersistentDomain(forName: suite)
 print(failures == 0 ? "すべて成功" : "失敗: \(failures) 件")
 exit(failures == 0 ? 0 : 1)

@@ -83,11 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             name = "computermouse"
         }
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "MouseVoiceButton")
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: "MouseMate")
         image?.isTemplate = true
         button.image = image
         button.appearsDisabled = !state.config.enabled
-        button.toolTip = "MouseVoiceButton"
+        button.toolTip = "MouseMate"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             status = "動作中"
         }
-        let statusItem = NSMenuItem(title: "MouseVoiceButton：\(status)", action: nil, keyEquivalent: "")
+        let statusItem = NSMenuItem(title: "MouseMate：\(status)", action: nil, keyEquivalent: "")
         statusItem.isEnabled = false
         menu.addItem(statusItem)
         if let app = Permissions.conflictingAppRunning {
@@ -139,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openSettings() {
         if settingsWindow == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(state: state)))
-            w.title = "MouseVoiceButton の設定"
+            w.title = "MouseMate の設定"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.isReleasedWhenClosed = false
             w.setContentSize(NSSize(width: 780, height: 620))
@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let view = PermissionView(state: state, relaunch: { [weak self] in self?.relaunch() },
                                       close: { [weak self] in self?.permissionWindow?.close() })
             let w = NSWindow(contentViewController: NSHostingController(rootView: view))
-            w.title = "MouseVoiceButton：許可のお願い"
+            w.title = "MouseMate：許可のお願い"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
             w.center()

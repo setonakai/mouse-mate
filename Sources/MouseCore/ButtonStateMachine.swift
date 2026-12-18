@@ -31,23 +31,27 @@ public final class ButtonStateMachine {
     public var doubleClickInterval: TimeInterval
     public var longPressDuration: TimeInterval
     public var gestureThreshold: Double
+    /// 押し続けの最長時間。これを過ぎたら自動でキーを離す（押しっぱなし防止の安全装置）。
+    public var maxHoldDuration: TimeInterval
 
     private var dragX: Double = 0
     private var dragY: Double = 0
 
     public init(config: ButtonConfig, doubleClickInterval: TimeInterval = 0.3,
-                longPressDuration: TimeInterval = 0.45, gestureThreshold: Double = 40) {
+                longPressDuration: TimeInterval = 0.45, gestureThreshold: Double = 40,
+                maxHoldDuration: TimeInterval = 60) {
         self.config = config
         self.doubleClickInterval = doubleClickInterval
         self.longPressDuration = longPressDuration
         self.gestureThreshold = gestureThreshold
+        self.maxHoldDuration = maxHoldDuration
     }
 
     public func down() -> [ButtonEffect] {
         if config.holdAction != nil {
             if state == .holding { return [] }
             state = .holding
-            return [.holdBegin]
+            return [.holdBegin, .scheduleTimer(maxHoldDuration)]
         }
         switch state {
         case .waitingSecond:
@@ -88,7 +92,7 @@ public final class ButtonStateMachine {
         switch state {
         case .holding:
             state = .idle
-            return [.holdEnd]
+            return [.cancelTimer, .holdEnd]
         case .pressed:
             if config.action(for: .doubleClick) != nil {
                 state = .waitingSecond
@@ -116,6 +120,10 @@ public final class ButtonStateMachine {
         case .waitingSecond:
             state = .idle
             return [singleClick()]
+        case .holding:
+            // 長く押し続けすぎた: キーを離す。ボタンが離されるまでは何もしない。
+            state = .consumed
+            return [.holdEnd]
         default:
             return []
         }

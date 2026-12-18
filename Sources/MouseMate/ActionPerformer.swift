@@ -26,9 +26,10 @@ final class ActionPerformer {
         case .shortcut:
             if let s = action.shortcut { tap(s) }
         case .back:
-            tap(Shortcut(keyCode: 33, modifiers: .command, keyLabel: "["))     // ⌘[
+            // ⌘[（キー番号は今のキーボード配列から調べる。日本語配列でも正しく動くように）
+            tapCommand(KeyboardLayout.stroke(KeyResolver.backCandidates, fallback: KeyStroke(keyCode: 33, shift: false)))
         case .forward:
-            tap(Shortcut(keyCode: 30, modifiers: .command, keyLabel: "]"))     // ⌘]
+            tapCommand(KeyboardLayout.stroke(KeyResolver.forwardCandidates, fallback: KeyStroke(keyCode: 30, shift: false)))
         case .missionControl:
             if !dockNotification("com.apple.expose.awake") {
                 openSystemApp("Mission Control")
@@ -56,6 +57,24 @@ final class ActionPerformer {
     }
 
     // MARK: - キー
+
+    /// ⌘ 付きでキーを 1 回押す（戻る・進む用）。⌘ キー自体の押し・離しも送る。
+    private func tapCommand(_ k: KeyStroke) {
+        var mods: ModifierSet = .command
+        if k.shift { mods.insert(.shift) }
+        tap(Shortcut(keyCode: k.keyCode, modifiers: mods, keyLabel: ""))
+    }
+
+    /// 拡大（+1）・縮小（-1）。利用者が今押している ⌘ などの押し・離しは合成せず、キーに ⌘ の印だけ付けて送る。
+    func zoom(_ direction: Int) {
+        let k = direction > 0
+            ? KeyboardLayout.stroke(KeyResolver.zoomInCandidates, fallback: KeyStroke(keyCode: 24, shift: false))
+            : KeyboardLayout.stroke(KeyResolver.zoomOutCandidates, fallback: KeyStroke(keyCode: 27, shift: false))
+        var flags: CGEventFlags = .maskCommand
+        if k.shift { flags.insert(.maskShift) }
+        postKey(k.keyCode, down: true, flags: flags)
+        postKey(k.keyCode, down: false, flags: flags)
+    }
 
     /// ショートカットを 1 回押して離す。
     func tap(_ s: Shortcut, arrow: Bool = false) {

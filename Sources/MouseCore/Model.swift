@@ -216,6 +216,8 @@ public struct AppConfig: Codable, Hashable, Sendable {
     public var longPressDuration: Double = 0.45
     /// ジェスチャーと判定する移動量（ポイント）。
     public var gestureThreshold: Double = 40
+    /// 「押している間キーを押し続ける」の安全装置。これより長く押し続けたら自動でキーを離す（秒）。
+    public var maxHoldDuration: Double = 60
 
     public init() {}
 
@@ -224,7 +226,7 @@ public struct AppConfig: Codable, Hashable, Sendable {
     }
 
     // 将来項目が増えても古い設定ファイルを読めるよう、無い項目は初期値にする。
-    enum CodingKeys: String, CodingKey { case enabled, buttons, scroll, longPressDuration, gestureThreshold }
+    enum CodingKeys: String, CodingKey { case enabled, buttons, scroll, longPressDuration, gestureThreshold, maxHoldDuration }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -234,6 +236,7 @@ public struct AppConfig: Codable, Hashable, Sendable {
         scroll = try c.decodeIfPresent(ScrollConfig.self, forKey: .scroll) ?? d.scroll
         longPressDuration = try c.decodeIfPresent(Double.self, forKey: .longPressDuration) ?? d.longPressDuration
         gestureThreshold = try c.decodeIfPresent(Double.self, forKey: .gestureThreshold) ?? d.gestureThreshold
+        maxHoldDuration = try c.decodeIfPresent(Double.self, forKey: .maxHoldDuration) ?? d.maxHoldDuration
     }
 }
 

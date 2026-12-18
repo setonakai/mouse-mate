@@ -1,15 +1,16 @@
 // E2ECheck: アプリ本体を「動作確認モード」で起動し、作り物のマウスイベントを送って、
 // アプリが期待どおりにキーやイベントを出すかを確かめる。
-// 使い方: swiftc Tools/E2ECheck.swift -o /tmp/E2ECheck && /tmp/E2ECheck build/MouseVoiceButton.app
+// 使い方: swiftc Tools/E2ECheck.swift -o /tmp/E2ECheck && /tmp/E2ECheck build/MouseMate.app
 // 必要な許可: 実行するターミナルに「アクセシビリティ」と「入力監視」。
 // 安全のため、使うショートカットは普段使わない ⌃⌥⇧F17〜F19 で、送られたキーやイベントはここで止めてアプリには届けない。
 import AppKit
+import Carbon
 import CoreGraphics
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let appMarker: Int64 = 0x4D56_4201
 let testMarker: Int64 = 0x7E57
-let suite = "io.github.setonakai.MouseVoiceButton.test"
+let suite = "io.github.setonakai.MouseMate.test"
 let mods: UInt64 = 0x20000 | 0x40000 | 0x80000 // ⇧⌃⌥
 
 // --- 設定を書く ---
@@ -20,9 +21,11 @@ let config: [String: Any] = [
         ["buttonNumber": 3, "actions": [String: Any]()],
         ["buttonNumber": 4, "actions": ["click": ["kind": "shortcut", "shortcut": sc(80, "F19"), "holdWhilePressed": true]]],
         ["buttonNumber": 5, "actions": ["click": ["kind": "shortcut", "shortcut": sc(79, "F18"), "holdWhilePressed": false]]],
+        ["buttonNumber": 7, "actions": ["click": ["kind": "back", "holdWhilePressed": false]]],
         ["buttonNumber": 6, "actions": ["dragRight": ["kind": "shortcut", "shortcut": sc(64, "F17"), "holdWhilePressed": false]]],
     ],
     "scroll": ["reverseVertical": true],
+    "maxHoldDuration": 1.0,
 ]
 let data = try! JSONSerialization.data(withJSONObject: config)
 UserDefaults(suiteName: suite)!.set(data, forKey: "config.v1")
@@ -49,9 +52,9 @@ CGEvent.tapEnable(tap: tap, enable: true)
 func pump(_ s: Double) { CFRunLoopRunInMode(.defaultMode, s, false) }
 
 // --- アプリを動作確認モードで起動 ---
-let appPath = CommandLine.arguments.dropFirst().first ?? "build/MouseVoiceButton.app"
+let appPath = CommandLine.arguments.dropFirst().first ?? "build/MouseMate.app"
 let proc = Process()
-proc.executableURL = URL(fileURLWithPath: appPath + "/Contents/MacOS/MouseVoiceButton")
+proc.executableURL = URL(fileURLWithPath: appPath + "/Contents/MacOS/MouseMate")
 proc.environment = ProcessInfo.processInfo.environment.merging(["MVB_TEST_MODE": "1"]) { $1 }
 try! proc.run()
 pump(2.0)
@@ -78,6 +81,25 @@ func check(_ name: String, _ ok: Bool) {
     print(ok ? "✔ \(name)" : "✘ \(name)")
     if !ok { failures += 1 }
 }
+/// 今のキーボード配列で、その文字を（⇧ なしで）打つキー番号
+func keyCode(for ch: String, shift: Bool = false) -> Int64? {
+    guard let src = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let ptr = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+    let data = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue() as Data
+    return data.withUnsafeBytes { raw -> Int64? in
+        let layout = raw.baseAddress!.assumingMemoryBound(to: UCKeyboardLayout.self)
+        let pad: Set<UInt16> = [65, 67, 69, 71, 75, 76, 78, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92]
+        for code in UInt16(0)..<128 where !pad.contains(code) {
+            var dead: UInt32 = 0, len = 0
+            var chars = [UniChar](repeating: 0, count: 4)
+            UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), shift ? UInt32(shiftKey >> 8) : 0, UInt32(LMGetKbdType()),
+                           OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &len, &chars)
+            if String(utf16CodeUnits: chars, count: len) == ch { return Int64(code) }
+        }
+        return nil
+    }
+}
+
 func keys(_ code: Int64, _ type: CGEventType) -> [Seen] { seen.filter { $0.marker == appMarker && $0.type == type && $0.key == code } }
 
 // 1. 中ボタン（割り当て無し）はそのまま通る
@@ -95,6 +117,27 @@ check("ボタン4の元のイベントは止められる", !seen.contains { $0.m
 mouse(4, false); pump(0.3)
 check("ボタン4を離すと F19 も離される", keys(80, .keyUp).count == 1)
 check("修飾キーも押して離される", keys(56, .flagsChanged).count == 2 && keys(58, .flagsChanged).count == 2 && keys(59, .flagsChanged).count == 2)
+
+// 2b. 押し続けの安全装置: 最長時間（ここでは 1 秒）を過ぎたら自動で離す
+seen.removeAll(); mouse(4, true); pump(1.5)
+check("押し続けが最長時間を過ぎると自動で F19 を離す", keys(80, .keyDown).count == 1 && keys(80, .keyUp).count == 1)
+mouse(4, false); pump(0.3)
+check("その後ボタンを離しても二重に離さない", keys(80, .keyUp).count == 1)
+
+// 2c. 画面ロックなど（確認用の通知で代用）で全部離す
+seen.removeAll(); mouse(4, true); pump(0.3)
+DistributedNotificationCenter.default().postNotificationName(Notification.Name("io.github.setonakai.MouseMate.test.release"), object: nil, userInfo: nil, deliverImmediately: true)
+pump(0.5)
+check("画面ロック・スリープなどの通知で押し続けのキーを離す", keys(80, .keyUp).count == 1)
+mouse(4, false); pump(0.3)
+check("その後ボタンを離しても二重に離さない（ロック後）", keys(80, .keyUp).count == 1)
+
+// 2d. 戻る: 今のキーボード配列で「[」を打つキーに ⌘ を付けて送る
+seen.removeAll(); mouse(7, true); mouse(7, false); pump(0.5)
+let bracket = keyCode(for: "[") ?? keyCode(for: "[", shift: true) ?? -1
+let backDown = seen.filter { $0.marker == appMarker && $0.type == .keyDown }
+check("戻るで ⌘[ を送る（このキーボード配列での「[」= キー \(bracket)）",
+      backDown.count == 1 && backDown[0].key == bracket && backDown[0].flags & 0x100000 != 0)
 
 // 3. ボタン5: クリックで ⌃⌥⇧F18 を 1 回
 seen.removeAll(); mouse(5, true); mouse(5, false); pump(0.5)
@@ -162,9 +205,11 @@ check("なめらかスクロール: 元のイベントは止めて、細かく�
       !smooth.contains { $0.marker == testMarker } && smooth.filter { $0.marker == appMarker }.count >= 5)
 
 seen.removeAll(); wheel(1, flags: .maskCommand); pump(0.3)
-check("⌘＋ホイール上で ⌘+（拡大）", keys(24, .keyDown).count == 1 && !seen.contains { $0.type == .scrollWheel })
+let zoomInKey = keyCode(for: "+") ?? keyCode(for: "=") ?? keyCode(for: "+", shift: true) ?? -1
+check("⌘＋ホイール上で ⌘+（拡大。このキーボード配列ではキー \(zoomInKey)）", keys(zoomInKey, .keyDown).count == 1 && !seen.contains { $0.type == .scrollWheel })
+check("拡大では ⌘ キー自体の押し・離しを合成しない", keys(55, .flagsChanged).isEmpty)
 seen.removeAll(); pump(0.1); wheel(-1, flags: .maskCommand); pump(0.3)
-check("⌘＋ホイール下で ⌘-（縮小）", keys(27, .keyDown).count == 1)
+check("⌘＋ホイール下で ⌘-（縮小）", keys(keyCode(for: "-") ?? 27, .keyDown).count == 1 && keys(55, .flagsChanged).isEmpty)
 
 seen.removeAll(); wheel(1, flags: .maskShift); pump(0.8)
 let horizontal = seen.filter { $0.type == .scrollWheel && $0.marker == appMarker }.reduce(0) { $0 + Int($1.hscroll) }

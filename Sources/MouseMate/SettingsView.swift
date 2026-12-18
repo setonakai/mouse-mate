@@ -279,6 +279,15 @@ private struct GeneralTab: View {
                         Text("\(Int(state.config.gestureThreshold))").monospacedDigit().frame(width: 70)
                     }
                 }
+                LabeledContent("押し続けを自動で離すまで") {
+                    HStack {
+                        Slider(value: $state.config.maxHoldDuration, in: 5...300, step: 5)
+                        Text("\(Int(state.config.maxHoldDuration)) 秒").monospacedDigit().frame(width: 70)
+                    }
+                }
+                Text("「ボタンを押している間、押し続ける」で、キーが押しっぱなしになるのを防ぐ安全装置です。スリープ・画面ロック・マウスの接続が切れたときも自動で離します。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("ダブルクリックの間隔は、macOS の「ダブルクリックの間隔」の設定に合わせます。")
                     .font(.caption).foregroundStyle(.secondary)
             }

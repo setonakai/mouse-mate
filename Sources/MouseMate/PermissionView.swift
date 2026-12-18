@@ -33,7 +33,7 @@ struct PermissionView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("やり方").bold()
-                Text("①「システム設定を開く」を押す\n② 一覧の「MouseVoiceButton」をオンにする（一覧に無いときは「＋」から /Applications/MouseVoiceButton.app を選ぶ）\n③ Mac のパスワードや Touch ID を求められたら入力する\n④ 両方に ✓ が付くと、自動で動き始めます")
+                Text("①「システム設定を開く」を押す\n② 一覧の「MouseMate」をオンにする（一覧に無いときは「＋」から /Applications/MouseMate.app を選ぶ）\n③ Mac のパスワードや Touch ID を求められたら入力する\n④ 両方に ✓ が付くと、自動で動き始めます")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("入力監視をオンにしたあと「アプリを終了して再度開く」と出たら、そのとおりにするか、下の「アプリを再起動」を押してください。")

@@ -17,11 +17,71 @@ private func machine(_ actions: [Trigger: ActionConfig]) -> ButtonStateMachine {
 
 @Test func holdShortcutPressesWhileHeld() {
     let m = machine([.click: ActionConfig(kind: .shortcut, shortcut: cmdSlash, holdWhilePressed: true)])
-    #expect(m.down() == [.holdBegin])
+    #expect(m.down() == [.holdBegin, .scheduleTimer(60)])
     #expect(m.down() == [])            // 重複した「押した」は無視
     #expect(m.drag(dx: 500, dy: 0) == [])
-    #expect(m.up() == [.holdEnd])
+    #expect(m.up() == [.cancelTimer, .holdEnd])
     #expect(m.state == .idle)
+}
+
+@Test func holdIsReleasedAfterMaxDuration() {
+    let m = ButtonStateMachine(
+        config: ButtonConfig(buttonNumber: 4, actions: [.click: ActionConfig(kind: .shortcut, shortcut: cmdSlash, holdWhilePressed: true)]),
+        maxHoldDuration: 5)
+    #expect(m.down() == [.holdBegin, .scheduleTimer(5)])
+    #expect(m.timerFired() == [.holdEnd])   // 長すぎたので自動で離す
+    #expect(m.up() == [])                   // ボタンを離しても二重には離さない
+    #expect(m.state == .idle)
+    #expect(m.down() == [.holdBegin, .scheduleTimer(5)])  // 次はまた使える
+}
+
+@Test func resetWhileHoldingReleases() {
+    let m = machine([.click: ActionConfig(kind: .shortcut, shortcut: cmdSlash, holdWhilePressed: true)])
+    _ = m.down()
+    #expect(m.reset() == [.holdEnd, .cancelTimer])
+    #expect(m.up() == [])
+}
+
+@Test func permissionPolicy() {
+    typealias P = PermissionPolicy
+    // 全部ある・止まっている → 動かす
+    #expect(P.commands(accessibility: true, inputMonitoring: true, tapRunning: false, hidRunning: false) == [.startTap, .startHID])
+    // 全部ある・動いている → 何もしない
+    #expect(P.commands(accessibility: true, inputMonitoring: true, tapRunning: true, hidRunning: true) == [])
+    // アクセシビリティが外された → 全部離してから両方止める
+    #expect(P.commands(accessibility: false, inputMonitoring: true, tapRunning: true, hidRunning: true) == [.releaseAll, .stopHID, .stopTap])
+    // 入力監視だけ外された → 全部離して HID だけ止める（通常イベント方式に切り替え）
+    #expect(P.commands(accessibility: true, inputMonitoring: false, tapRunning: true, hidRunning: true) == [.releaseAll, .stopHID])
+    // 入力監視が無いまま → 何もしない（通常イベント方式で動く）
+    #expect(P.commands(accessibility: true, inputMonitoring: false, tapRunning: true, hidRunning: false) == [])
+    // どちらも無い・止まっている → 何もしない
+    #expect(P.commands(accessibility: false, inputMonitoring: false, tapRunning: false, hidRunning: false) == [])
+}
+
+// 米国配列（ABC）と日本語配列（JIS）の一部。キー番号 → (そのまま, ⇧)
+private let usTable: [UInt16: (plain: String, shifted: String)] = [
+    24: ("=", "+"), 27: ("-", "_"), 30: ("]", "}"), 33: ("[", "{"), 41: (";", ":"), 42: ("\\", "|"), 69: ("+", "+"),
+]
+private let jisTable: [UInt16: (plain: String, shifted: String)] = [
+    24: ("^", "~"), 27: ("-", "="), 30: ("[", "{"), 33: ("@", "`"), 41: (";", "+"), 42: ("]", "}"), 39: (":", "*"), 69: ("+", "+"),
+]
+
+@Test func keyResolverUS() {
+    #expect(KeyResolver.find(KeyResolver.backCandidates, in: usTable) == KeyStroke(keyCode: 33, shift: false))
+    #expect(KeyResolver.find(KeyResolver.forwardCandidates, in: usTable) == KeyStroke(keyCode: 30, shift: false))
+    #expect(KeyResolver.find(KeyResolver.zoomInCandidates, in: usTable) == KeyStroke(keyCode: 24, shift: false)) // ⌘=（テンキーの + は選ばない）
+    #expect(KeyResolver.find(KeyResolver.zoomOutCandidates, in: usTable) == KeyStroke(keyCode: 27, shift: false))
+}
+
+@Test func keyResolverJIS() {
+    #expect(KeyResolver.find(KeyResolver.backCandidates, in: jisTable) == KeyStroke(keyCode: 30, shift: false))
+    #expect(KeyResolver.find(KeyResolver.forwardCandidates, in: jisTable) == KeyStroke(keyCode: 42, shift: false))
+    #expect(KeyResolver.find(KeyResolver.zoomInCandidates, in: jisTable) == KeyStroke(keyCode: 41, shift: true))  // ⌘⇧; = ⌘+
+    #expect(KeyResolver.find(KeyResolver.zoomOutCandidates, in: jisTable) == KeyStroke(keyCode: 27, shift: false))
+}
+
+@Test func keyResolverMissing() {
+    #expect(KeyResolver.find([("€", true)], in: usTable) == nil)
 }
 
 @Test func holdWithoutShortcutIsNotUsable() {
@@ -99,6 +159,7 @@ private func machine(_ actions: [Trigger: ActionConfig]) -> ButtonStateMachine {
 
     let old = try JSONDecoder().decode(AppConfig.self, from: Data("{\"enabled\":false}".utf8))
     #expect(old.enabled == false)
+    #expect(old.maxHoldDuration == 60)
     #expect(old.buttons.map(\.buttonNumber) == [3, 4, 5])
 }
 

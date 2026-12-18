@@ -10,7 +10,7 @@ final class AppState: ObservableObject {
     /// 動作確認用（MVB_TEST_MODE=1）。設定は別の場所に置き、ログイン項目は触らず、HID を使わない。
     static let isTestMode = ProcessInfo.processInfo.environment["MVB_TEST_MODE"] == "1"
     static let defaults: UserDefaults = isTestMode
-        ? (UserDefaults(suiteName: "io.github.setonakai.MouseVoiceButton.test") ?? .standard)
+        ? (UserDefaults(suiteName: "io.github.setonakai.MouseMate.test") ?? .standard)
         : .standard
 
     @Published var config: AppConfig {
@@ -32,6 +32,7 @@ final class AppState: ObservableObject {
     private var pollTimer: Timer?
 
     init() {
+        Self.migrateFromOldName()
         let loaded: AppConfig
         if let data = Self.defaults.data(forKey: Self.configKey),
            let c = try? JSONDecoder().decode(AppConfig.self, from: data) {
@@ -47,6 +48,14 @@ final class AppState: ObservableObject {
         refreshLoginItem()
     }
 
+    /// 旧名「MouseVoiceButton」のときの設定があれば、初回だけ引き継ぐ。
+    private static func migrateFromOldName() {
+        guard !isTestMode, defaults.data(forKey: configKey) == nil,
+              let old = UserDefaults(suiteName: "io.github.setonakai.MouseVoiceButton"),
+              let data = old.data(forKey: configKey) else { return }
+        defaults.set(data, forKey: configKey)
+    }
+
     private func save() {
         if let data = try? JSONEncoder().encode(config) {
             Self.defaults.set(data, forKey: Self.configKey)
@@ -57,9 +66,7 @@ final class AppState: ObservableObject {
 
     func startEngineIfPossible() {
         refreshPermissions()
-        if accessibilityGranted {
-            engine.start()
-        }
+        applyPermissionPolicy()
         engineRunning = engine.isTapRunning
     }
 
@@ -69,13 +76,27 @@ final class AppState: ObservableObject {
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.refreshPermissions()
-            if self.accessibilityGranted && (!self.engine.isTapRunning || (self.inputMonitoringGranted && !self.engine.isHIDRunning)) {
-                self.engine.start()
-            }
+            self.applyPermissionPolicy()
             self.engineRunning = self.engine.isTapRunning
             self.conflictingApp = Permissions.conflictingAppRunning
         }
         conflictingApp = Permissions.conflictingAppRunning
+    }
+
+    /// 許可が増えたら動かし、途中で外されたら（押しっぱなしのキーを離してから）止める。
+    func applyPermissionPolicy() {
+        let commands = PermissionPolicy.commands(
+            accessibility: accessibilityGranted, inputMonitoring: inputMonitoringGranted,
+            tapRunning: engine.isTapRunning, hidRunning: engine.isHIDRunning)
+        for c in commands {
+            switch c {
+            case .releaseAll: engine.releaseEverything()
+            case .stopHID: engine.stopHID()
+            case .stopTap: engine.stopTap()
+            case .startTap: engine.startTap()
+            case .startHID: engine.startHID()
+            }
+        }
     }
 
     func refreshPermissions() {

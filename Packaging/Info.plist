@@ -5,13 +5,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ja</string>
 	<key>CFBundleExecutable</key>
-	<string>MouseVoiceButton</string>
+	<string>MouseMate</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.setonakai.MouseVoiceButton</string>
+	<string>io.github.setonakai.MouseMate</string>
 	<key>CFBundleName</key>
-	<string>MouseVoiceButton</string>
+	<string>MouseMate</string>
 	<key>CFBundleDisplayName</key>
-	<string>MouseVoiceButton</string>
+	<string>MouseMate</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

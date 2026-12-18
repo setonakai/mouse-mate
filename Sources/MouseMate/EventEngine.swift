@@ -41,6 +41,27 @@ final class EventEngine {
         hid.onButton = { [weak self] number, down in
             self?.handleButton(number, down: down, fromHID: true)
         }
+        hid.onDeviceRemoved = { [weak self] in self?.releaseEverything() }
+        observeSystemEvents()
+    }
+
+    /// スリープ・画面ロック・ユーザ切り替えのときは、押しっぱなしのキーを全部離す。
+    static let releaseNotificationNames = ["com.apple.screenIsLocked", "com.apple.screensaver.didstart"]
+    static let testReleaseNotificationName = "io.github.setonakai.MouseMate.test.release"
+
+    private func observeSystemEvents() {
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.releaseEverything() }
+        }
+        var names = Self.releaseNotificationNames
+        if !useHID { names.append(Self.testReleaseNotificationName) } // 動作確認モード用
+        for name in names {
+            DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+                self?.releaseEverything()
+            }
+        }
     }
 
     // MARK: - 開始・停止
@@ -48,13 +69,31 @@ final class EventEngine {
     /// 許可がそろっていれば動き始める。戻り値は「イベントタップが動いているか」。
     @discardableResult
     func start() -> Bool {
-        if useHID { hid.start() }
-        if !isTapRunning { createTap() }
+        startHID()
+        startTap()
         return isTapRunning
+    }
+
+    func startHID() {
+        if useHID { hid.start() }
+    }
+
+    func startTap() {
+        if !isTapRunning { createTap() }
+    }
+
+    /// 入力監視の許可が無くなったとき: HID を止め、ボタンは通常のイベントから受け取る方式に切り替わる。
+    func stopHID() {
+        hid.stop()
     }
 
     func stop() {
         releaseEverything()
+        stopTap()
+        hid.stop()
+    }
+
+    func stopTap() {
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
@@ -63,7 +102,6 @@ final class EventEngine {
         tap = nil
         tapSource = nil
         isTapRunning = false
-        hid.stop()
     }
 
     private func createTap() {
@@ -233,11 +271,7 @@ final class EventEngine {
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastZoomTime > 0.06 {
                 lastZoomTime = now
-                // ⌘+ / ⌘- （多くのアプリの拡大・縮小）
-                let key = direction > 0
-                    ? Shortcut(keyCode: 24, modifiers: .command, keyLabel: "+")
-                    : Shortcut(keyCode: 27, modifiers: .command, keyLabel: "-")
-                performer.tap(key)
+                performer.zoom(direction)
             }
             return nil
         }
@@ -260,7 +294,8 @@ final class EventEngine {
 
     private func configDidChange(from old: AppConfig) {
         if old.buttons != config.buttons || old.longPressDuration != config.longPressDuration
-            || old.gestureThreshold != config.gestureThreshold || old.enabled != config.enabled {
+            || old.gestureThreshold != config.gestureThreshold || old.enabled != config.enabled
+            || old.maxHoldDuration != config.maxHoldDuration {
             releaseEverything()
             rebuildMachines()
         }
@@ -274,7 +309,8 @@ final class EventEngine {
                 config: b,
                 doubleClickInterval: NSEvent.doubleClickInterval,
                 longPressDuration: config.longPressDuration,
-                gestureThreshold: config.gestureThreshold)
+                gestureThreshold: config.gestureThreshold,
+                maxHoldDuration: config.maxHoldDuration)
         }
     }
 

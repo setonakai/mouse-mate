@@ -7,6 +7,8 @@ import IOKit.hid
 final class HIDButtonMonitor {
     /// (ボタン番号 1〜, 押した=true)
     var onButton: ((Int, Bool) -> Void)?
+    /// マウスが取り外された（Bluetooth が切れた）とき
+    var onDeviceRemoved: (() -> Void)?
 
     private var manager: IOHIDManager?
     /// デバイスごと・ボタンごとの押下状態（同じ値が続けて届いても 1 回として扱う）
@@ -30,10 +32,16 @@ final class HIDButtonMonitor {
             let monitor = Unmanaged<HIDButtonMonitor>.fromOpaque(context).takeUnretainedValue()
             monitor.handle(value)
         }, context)
-        IOHIDManagerScheduleWithRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDManagerRegisterDeviceRemovalCallback(m, { context, _, _, _ in
+            guard let context else { return }
+            let monitor = Unmanaged<HIDButtonMonitor>.fromOpaque(context).takeUnretainedValue()
+            monitor.pressed.removeAll()
+            monitor.onDeviceRemoved?()
+        }, context)
+        IOHIDManagerScheduleWithRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         let result = IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))
         guard result == kIOReturnSuccess else {
-            IOHIDManagerUnscheduleFromRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+            IOHIDManagerUnscheduleFromRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
             return false
         }
         manager = m
@@ -43,7 +51,7 @@ final class HIDButtonMonitor {
 
     func stop() {
         guard let m = manager else { return }
-        IOHIDManagerUnscheduleFromRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDManagerUnscheduleFromRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         IOHIDManagerClose(m, IOOptionBits(kIOHIDOptionsTypeNone))
         manager = nil
         isRunning = false

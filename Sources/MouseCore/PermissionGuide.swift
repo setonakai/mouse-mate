@@ -35,7 +35,7 @@ public struct PermissionGuide: Equatable, Sendable {
                     "Mac のパスワードや Touch ID を求められたら入力する",
                     "両方に ✓ が付くと、自動で動き始めます",
                 ],
-                relaunchNote: "入力監視をオンにしたあと「アプリを終了して再度開く」と出たら、下の「アプリを再起動」を押してください。再起動すると、お試しの残り時間は 10 分に戻って最初からになります。試し終わったら 試す/3_片付け.command で許可を消せます。",
+                relaunchNote: "入力監視をオンにしたあと「アプリを終了して再度開く」と出たら、「あとで」を選んで、下の「アプリを再起動」を押してください。「アプリを再起動」ならお試しモードのまま続き、残り時間は 10 分に戻って最初からになります。macOS の「終了して再度開く」で開き直すと、安全のため観察モード（何も変更しない）になります。そのときは観察をやめて、試す/2_お試しモード.command を開いてください。試し終わったら 試す/3_片付け.command で許可を消せます。",
                 needsAccessibility: true)
         case .observe:
             return PermissionGuide(
@@ -47,7 +47,7 @@ public struct PermissionGuide: Equatable, Sendable {
                     "一覧に無いときは「＋」から、リポジトリの build フォルダの MouseMateTrial.app（build/MouseMateTrial.app）を選ぶ",
                     "Mac のパスワードや Touch ID を求められたら入力する",
                 ],
-                relaunchNote: "入力監視をオンにしたあと「アプリを終了して再度開く」と出たら、下の「アプリを再起動」を押してください（観察モードのまま開き直します）。試し終わったら 試す/3_片付け.command で許可を消せます。",
+                relaunchNote: "入力監視をオンにしたあと「アプリを終了して再度開く」と出たら、そのとおりにするか、下の「アプリを再起動」を押してください。どちらでも観察モードのまま開き直します。試し終わったら 試す/3_片付け.command で許可を消せます。",
                 needsAccessibility: false)
         }
     }

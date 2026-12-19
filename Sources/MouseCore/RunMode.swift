@@ -9,7 +9,24 @@ public enum RunMode: String, Sendable {
     /// お試しモード: 本番と同じ動きを短時間だけ。自動起動の登録はしない
     case trial
 
-    public static func from(arguments: [String]) -> RunMode {
+    /// お試し用アプリ（build/MouseMateTrial.app）の ID。scripts/build-app.sh が付ける。
+    public static let trialBundleIdentifier = "io.github.setonakai.MouseMate.trial"
+
+    public static func isTrialBundle(_ bundleIdentifier: String?) -> Bool {
+        (bundleIdentifier ?? "").hasSuffix(".trial")
+    }
+
+    /// 起動したアプリと引数から、動かし方を決める。
+    /// お試し用アプリは、--trial とはっきり指定されたときだけお試しモードになり、それ以外は必ず観察モード（何も変更しない）。
+    /// Finder から直接開いたときや、macOS の「終了して開き直す」では引数が渡らないため、安全な側に倒す。
+    public static func resolve(arguments: [String], bundleIdentifier: String?) -> RunMode {
+        let requested = from(arguments: arguments)
+        if requested == .normal && isTrialBundle(bundleIdentifier) { return .observe }
+        return requested
+    }
+
+    /// 引数だけを見た指定（指定なしは .normal）。アプリの動かし方は resolve で決めること。
+    static func from(arguments: [String]) -> RunMode {
         if arguments.contains("--observe") { return .observe }
         if arguments.contains("--trial") { return .trial }
         return .normal

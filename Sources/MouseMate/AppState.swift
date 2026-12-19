@@ -9,15 +9,11 @@ final class AppState: ObservableObject {
 
     /// 動作確認用（MVB_TEST_MODE=1）。設定は別の場所に置き、ログイン項目は触らず、HID を使わない。
     static let isTestMode = ProcessInfo.processInfo.environment["MVB_TEST_MODE"] == "1"
-    /// 本番・観察モード・お試しモード（起動時の引数 --observe / --trial で決まる）
-    /// お試し用アプリ（build/MouseMateTrial.app）は、引数が無くても本番としては動かさない（自動起動の登録などを防ぐ）。
-    static let mode: RunMode = {
-        let m = RunMode.from(arguments: CommandLine.arguments)
-        if isTrialBundle && m == .normal { return .trial }
-        return m
-    }()
-    static let isTrialBundle = (Bundle.main.bundleIdentifier ?? "").hasSuffix(".trial")
-    static let allBundleIDs = ["io.github.setonakai.MouseMate", "io.github.setonakai.MouseMate.trial"]
+    /// 本番・観察モード・お試しモード。決まり方は MouseCore の RunMode.resolve（単体テストあり）。
+    /// お試し用アプリは、--trial の指定が無ければ必ず観察モードになる。
+    static let mode = RunMode.resolve(arguments: CommandLine.arguments, bundleIdentifier: Bundle.main.bundleIdentifier)
+    static let isTrialBundle = RunMode.isTrialBundle(Bundle.main.bundleIdentifier)
+    static let allBundleIDs = ["io.github.setonakai.MouseMate", RunMode.trialBundleIdentifier]
 
     static let defaults: UserDefaults = isTestMode
         ? (UserDefaults(suiteName: "io.github.setonakai.MouseMate.test") ?? .standard)

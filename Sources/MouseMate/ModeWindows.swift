@@ -63,6 +63,9 @@ struct ObservationView: View {
             Text("マウスのボタンやホイールを操作すると、本番ならどうするかをここに表示します。実際のクリック・キー・スクロールは今までどおりです。")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Text("macOS の「終了して再度開く」やアプリの直接起動では、いつもこの観察モードで開きます。本番と同じ動きを試すときだけ、試す/2_お試しモード.command を開いてください。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if !state.inputMonitoringGranted {
                 Label("「入力監視」の許可がまだです。サイドボタンを読むために必要です（キーを送る許可は求めません）。",
                       systemImage: "exclamationmark.triangle")
@@ -102,6 +105,6 @@ struct ObservationView: View {
             }
         }
         .padding(14)
-        .frame(width: 460, height: 360)
+        .frame(width: 460, height: 400)
     }
 }

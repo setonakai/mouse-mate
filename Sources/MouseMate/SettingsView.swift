@@ -257,9 +257,14 @@ private struct GeneralTab: View {
                 }
             }
             Section("許可") {
-                PermissionRow(title: "アクセシビリティ", granted: state.accessibilityGranted,
-                              purpose: "ボタンの元の動きを止めたり、キーを押したことにするために使います。",
-                              open: Permissions.openAccessibilitySettings)
+                if AppState.mode.needsAccessibility {
+                    PermissionRow(title: "アクセシビリティ", granted: state.accessibilityGranted,
+                                  purpose: "ボタンの元の動きを止めたり、キーを押したことにするために使います。",
+                                  open: Permissions.openAccessibilitySettings)
+                } else {
+                    // 観察モードは読むだけなので、許可を求めず、設定を開くボタンも出さない
+                    Text("アクセシビリティ：観察モードでは不要です").foregroundStyle(.secondary)
+                }
                 PermissionRow(title: "入力監視", granted: state.inputMonitoringGranted,
                               purpose: "サイドボタンなど、マウスのボタンの信号を受け取るために使います。",
                               open: Permissions.openInputMonitoringSettings)

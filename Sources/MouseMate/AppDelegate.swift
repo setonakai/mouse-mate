@@ -298,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         // 同じモードで開き直す（お試しモードは残り時間がリセットされる）
-        p.arguments = ["-c", "sleep 1; /usr/bin/open -n \"$0\" --args \"$@\"", path] + mode.launchArguments
+        p.arguments = RelaunchCommand.shellArguments(bundlePath: path, mode: mode)
         try? p.run()
         NSApp.terminate(nil)
     }

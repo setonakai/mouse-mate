@@ -152,3 +152,27 @@ private func count(_ needle: String, in text: String) -> Int {
     #expect(PermissionPolicy.commands(accessibility: false, inputMonitoring: true,
                                       tapRunning: true, hidRunning: started) == [.releaseAll, .stopHID, .stopTap])
 }
+
+@Test func stopReleasesKeysBeforeDisconnecting() throws {
+    let engine = try source("EventEngine.swift")
+    let stop = try body(of: "funcstop()", in: engine)
+    #expect(stop.hasPrefix("releaseEverything()"))
+    let release = try body(of: "funcreleaseEverything()", in: engine)
+    #expect(release.contains("core.releaseEverything()"))
+}
+
+@Test func loginChangesRequireNormalMode() throws {
+    let state = try source("AppState.swift")
+    let setter = try body(of: "funcsetLaunchAtLogin(_on:Bool)", in: state)
+    #expect(setter.hasPrefix("guardSelf.mode.mayRegisterLoginItem,!Self.isTestModeelse{return}"))
+    #expect(!RunMode.observe.mayRegisterLoginItem)
+}
+
+@Test func observationRequiresNoAccessibilityPermission() throws {
+    #expect(!PermissionGuide.forMode(.observe).needsAccessibility)
+    #expect(!RunMode.observe.needsAccessibility)
+    let state = try source("AppState.swift")
+    let policy = try body(of: "funcapplyPermissionPolicy()", in: state)
+    #expect(policy.contains("accessibility:accessibilityGranted||!Self.mode.needsAccessibility,"))
+    #expect(state.contains("inputMonitoringGranted&&(accessibilityGranted||!Self.mode.needsAccessibility)"))
+}

@@ -101,3 +101,54 @@ private func count(_ needle: String, in text: String) -> Int {
     }
     #expect(taps == 1)
 }
+
+@Test func replayedScrollSkipsTheEventTap() throws {
+    let engine = try source("EventEngine.swift")
+    let skip = try #require(engine.range(of: "ifevent.isSynthesizedByUs{returnUnmanaged.passUnretained(event)}"))
+    let capture = try #require(engine.range(of: "guardletcopy=event.copy()else{returnnil}"))
+    #expect(skip.lowerBound < capture.lowerBound)
+    #expect(engine.contains("copy.markAsOurs()copy.post(tap:.cgSessionEventTap)"))
+    #expect(count("copy.post(", in: engine) == 1)
+}
+
+@Test func shortcutRecordingUsesHoldPreservingUpdate() throws {
+    let settings = try source("SettingsView.swift")
+    #expect(settings.contains("button.updateAction(value,for:t)"))
+    #expect(settings.contains("set:{action?.shortcut=$0}"))
+}
+
+@Test func tapUsesCGEventPairBeforeFallback() throws {
+    let engine = try source("EventEngine.swift")
+    let pair = try #require(engine.range(of: "leteventNumber=event.getIntegerValueField(.mouseEventNumber)letstamp=InputStamp(event:eventTime)verdict=core.buttonEventVerdict(number,down:down,eventNumber:eventNumber,stamp:stamp)"))
+    let fallback = try #require(engine.range(of: "if!hid.isRunning{core.button(number,down:down,stamp:stamp,eventNumber:eventNumber)"))
+    #expect(pair.lowerBound < fallback.lowerBound)
+    #expect(engine.contains("hid.onDeviceRemoved={[weakself]inself?.releaseEverything()}"))
+    #expect(engine.contains("case.tapDisabledByTimeout,.tapDisabledByUserInput:releaseEverything()"))
+}
+
+@Test func hidRegistrationFollowsSuccessfulSwitch() throws {
+    let monitor = try source("HIDButtonMonitor.swift")
+    let engine = try source("EventEngine.swift")
+    let state = try source("AppState.swift")
+    #expect(monitor.contains("precondition(Thread.isMainThread)ifisRunning{returntrue}"))
+    #expect(monitor.contains("letresult=IOHIDManagerOpen(m,IOOptionBits(kIOHIDOptionsTypeNone))returnPermissionPolicy.activateHID(opened:result==kIOReturnSuccess,releaseFallback:releaseFallback){manager=misRunning=trueIOHIDManagerScheduleWithRunLoop"))
+    #expect(count("IOHIDManagerScheduleWithRunLoop(", in: monitor) == 1)
+    #expect(count("guardmonitor.isRunningelse{return}", in: monitor) == 2)
+    #expect(monitor.contains("isRunning=falseIOHIDManagerUnscheduleFromRunLoop"))
+    #expect(engine.contains("hid.start{ifself.isTapRunning{self.releaseEverything()}}"))
+    #expect(state.contains("case.startHID:engine.startHID()}}ifhidRunning!=engine.isHIDRunning{hidRunning=engine.isHIDRunning}"))
+}
+
+@Test func immediateHIDSuccessAndStop() {
+    var steps: [String] = []
+    let started = PermissionPolicy.activateHID(opened: true, releaseFallback: {
+        steps.append("release")
+    }, activate: {
+        steps.append("firstNotification")
+    })
+    #expect(started && steps == ["release", "firstNotification"])
+    #expect(PermissionPolicy.commands(accessibility: true, inputMonitoring: true,
+                                      tapRunning: true, hidRunning: started).isEmpty)
+    #expect(PermissionPolicy.commands(accessibility: false, inputMonitoring: true,
+                                      tapRunning: true, hidRunning: started) == [.releaseAll, .stopHID, .stopTap])
+}

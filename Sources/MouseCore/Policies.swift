@@ -11,6 +11,15 @@ public enum EngineCommand: Equatable, Sendable {
 }
 
 public enum PermissionPolicy {
+    /// メインスレッドで、開始成功後、最初のHID通知を許す前にだけ旧経路を片付ける。
+    @discardableResult
+    public static func activateHID(opened: Bool, releaseFallback: () -> Void, activate: () -> Void) -> Bool {
+        guard opened else { return false }
+        releaseFallback()
+        activate()
+        return true
+    }
+
     /// - アクセシビリティが無い: 何もできないので、全部離してから両方止める。
     /// - 入力監視だけ無い: 全部離して HID を止める（ボタンは通常のイベントから受け取る方式に切り替わる）。
     /// - 許可がある: 止まっているものを動かす。

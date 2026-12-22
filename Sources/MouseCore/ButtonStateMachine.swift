@@ -47,62 +47,89 @@ public final class ButtonStateMachine {
         self.maxHoldDuration = maxHoldDuration
     }
 
+    private var level = 1
+    private var click: Trigger { [.click, .doubleClick, .tripleClick][level - 1] }
+    private var hold: Trigger { [.longPress, .doubleHold, .tripleHold][level - 1] }
+    private var waitsForMore: Bool {
+        let third = config.action(for: .tripleClick) != nil || config.action(for: .tripleHold) != nil
+        return (level < 3 && third) || (level == 1 &&
+            (config.action(for: .doubleClick) != nil || config.action(for: .doubleHold) != nil))
+    }
+
+    var hasPendingHold: Bool { pending && config.action(for: hold) != nil }
+
+    public var pending: Bool { state == .pressed || state == .secondDown }
+
+    // 遅れて届いたホイールが前の段に属するとき、残りを単発として数え直さない。
+    private var invalidSequence = false
+
+    func invalidateSequence() {
+        invalidSequence = true
+    }
+
     public func down() -> [ButtonEffect] {
+        guard state == .idle || state == .waitingSecond else { return [] }
         if config.holdAction != nil {
-            if state == .holding { return [] }
+            // 複合操作と保持が混在するデータでは、先にキーを押さない。
+            guard config.wheel == nil, config.dragMode == nil else {
+                state = .consumed
+                return []
+            }
             state = .holding
             return [.holdBegin, .scheduleTimer(maxHoldDuration)]
         }
-        switch state {
-        case .waitingSecond:
-            state = .secondDown
-            return [.cancelTimer]
-        case .idle, .consumed, .secondDown, .pressed, .holding:
-            state = .pressed
-            dragX = 0
-            dragY = 0
-            if config.action(for: .longPress) != nil {
-                return [.scheduleTimer(longPressDuration)]
-            }
-            return [.cancelTimer]
-        }
+        if state == .idle { invalidSequence = false }
+        level = state == .waitingSecond ? level + 1 : 1
+        state = level == 1 ? .pressed : .secondDown
+        dragX = 0
+        dragY = 0
+        return config.action(for: hold) == nil ? [.cancelTimer] : [.scheduleTimer(longPressDuration)]
     }
 
-    /// ボタンを押したままマウスが動いた量（右・下が正）。
-    public func drag(dx: Double, dy: Double) -> [ButtonEffect] {
-        guard state == .pressed, config.hasGestures else { return [] }
-        dragX += dx
-        dragY += dy
-        guard max(abs(dragX), abs(dragY)) >= gestureThreshold else { return [] }
-        let trigger: Trigger
-        if abs(dragX) >= abs(dragY) {
-            trigger = dragX > 0 ? .dragRight : .dragLeft
-        } else {
-            trigger = dragY > 0 ? .dragDown : .dragUp
-        }
+    public func consume() -> [ButtonEffect] {
+        guard pending else { return [] }
         state = .consumed
-        if config.action(for: trigger) != nil {
-            return [.cancelTimer, .perform(trigger)]
-        }
-        // その向きには割り当てが無い: 動かしたので「クリック」でもない。何もしない。
         return [.cancelTimer]
     }
 
+    public func crossedThreshold(dx: Double, dy: Double) -> Trigger? {
+        dragX += dx
+        dragY += dy
+        guard max(abs(dragX), abs(dragY)) >= gestureThreshold else { return nil }
+        if abs(dragX) >= abs(dragY) { return dragX > 0 ? .dragRight : .dragLeft }
+        return dragY > 0 ? .dragDown : .dragUp
+    }
+
+    public func drag(dx: Double, dy: Double) -> [ButtonEffect] {
+        guard pending,
+              let trigger = crossedThreshold(dx: dx, dy: dy) else { return [] }
+        return consume() + (config.action(for: trigger) == nil ? [] : [.perform(trigger)])
+    }
+
+    private func resolvedClick() -> [ButtonEffect] {
+        if invalidSequence { return [] }
+        if level == 1 { return [singleClick()] }
+        // 連打が未設定でも単発のショートカットを遅れて発火させない。
+        return config.action(for: click) == nil ? [] : [.perform(click)]
+    }
+
     public func up() -> [ButtonEffect] {
+        if state == .consumed && invalidSequence && waitsForMore {
+            state = .waitingSecond
+            return [.scheduleTimer(doubleClickInterval)]
+        }
         switch state {
         case .holding:
             state = .idle
             return [.cancelTimer, .holdEnd]
-        case .pressed:
-            if config.action(for: .doubleClick) != nil {
+        case .pressed, .secondDown:
+            if waitsForMore {
                 state = .waitingSecond
                 return [.scheduleTimer(doubleClickInterval)]
             }
             state = .idle
-            return [.cancelTimer, singleClick()]
-        case .secondDown:
-            state = .idle
-            return [.perform(.doubleClick)]
+            let cancel: [ButtonEffect] = level == 1 || config.action(for: hold) != nil ? [.cancelTimer] : []
+            return cancel + resolvedClick()
         case .consumed:
             state = .idle
             return []
@@ -113,15 +140,14 @@ public final class ButtonStateMachine {
 
     public func timerFired() -> [ButtonEffect] {
         switch state {
-        case .pressed:
-            guard config.action(for: .longPress) != nil else { return [] }
+        case .pressed, .secondDown:
+            guard config.action(for: hold) != nil else { return [] }
             state = .consumed
-            return [.perform(.longPress)]
+            return invalidSequence ? [] : [.perform(hold)]
         case .waitingSecond:
             state = .idle
-            return [singleClick()]
+            return resolvedClick()
         case .holding:
-            // 長く押し続けすぎた: キーを離す。ボタンが離されるまでは何もしない。
             state = .consumed
             return [.holdEnd]
         default:

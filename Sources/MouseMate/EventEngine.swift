@@ -54,8 +54,8 @@ final class EventEngine: EventOutput {
                              return { item.cancel() }
                          })
         core.output = self
-        hid.onButton = { [weak self] number, down in
-            self?.core.button(number, down: down)
+        hid.onButton = { [weak self] number, down, stamp in
+            self?.core.button(number, down: down, stamp: stamp)
         }
         hid.onDeviceRemoved = { [weak self] in self?.releaseEverything() }
         observeSystemEvents()
@@ -91,7 +91,10 @@ final class EventEngine: EventOutput {
     }
 
     func startHID() {
-        if useHID { hid.start() }
+        guard useHID else { return }
+        hid.start {
+            if self.isTapRunning { self.releaseEverything() }
+        }
     }
 
     func startTap() {
@@ -151,6 +154,8 @@ final class EventEngine: EventOutput {
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            // 停止中に押下・解除を取りこぼした可能性がある。
+            releaseEverything()
             // macOS が止めたタップを再開する
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
@@ -159,6 +164,7 @@ final class EventEngine: EventOutput {
         }
         if event.isSynthesizedByUs { return Unmanaged.passUnretained(event) }
 
+        let eventTime = event.timestamp == 0 ? nil : Double(event.timestamp) / 1e9
         let verdict: TapVerdict
         switch type {
         case .keyDown:
@@ -167,28 +173,42 @@ final class EventEngine: EventOutput {
 
         case .otherMouseDown, .otherMouseUp:
             let number = Int(event.getIntegerValueField(.mouseEventButtonNumber)) + 1
+            let down = type == .otherMouseDown
+            let eventNumber = event.getIntegerValueField(.mouseEventNumber)
+            let stamp = InputStamp(event: eventTime)
+            verdict = core.buttonEventVerdict(number, down: down, eventNumber: eventNumber, stamp: stamp)
             if !hid.isRunning {
-                // HID が使えないときは、こちらで押し・離しを判定する
-                core.button(number, down: type == .otherMouseDown)
+                // 設定変更を伴うキャプチャ処理より先にタップの判定を確定しておく。
+                core.button(number, down: down, stamp: stamp, eventNumber: eventNumber)
             }
-            verdict = core.buttonEventVerdict(number)
 
         case .otherMouseDragged:
             let number = Int(event.getIntegerValueField(.mouseEventButtonNumber)) + 1
             verdict = core.moved(dx: Double(event.getIntegerValueField(.mouseEventDeltaX)),
                                  dy: Double(event.getIntegerValueField(.mouseEventDeltaY)),
-                                 draggingButton: number)
+                                 draggingButton: number, stamp: InputStamp(event: eventTime))
 
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
             verdict = core.moved(dx: Double(event.getIntegerValueField(.mouseEventDeltaX)),
-                                 dy: Double(event.getIntegerValueField(.mouseEventDeltaY)))
+                                 dy: Double(event.getIntegerValueField(.mouseEventDeltaY)),
+                                 stamp: InputStamp(event: eventTime))
 
         case .scrollWheel:
+            let time = Double(event.timestamp) / 1e9
+            let stamp = InputStamp(event: time > 0 ? time : nil, device: hid.wheelDevice(at: time))
             verdict = core.scroll(vertical: event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1),
                                   horizontal: event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2),
                                   flags: event.flags.rawValue,
                                   isContinuous: event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0,
-                                  now: ProcessInfo.processInfo.systemUptime)
+                                  now: ProcessInfo.processInfo.systemUptime, stamp: stamp) {
+                guard let copy = event.copy() else { return nil }
+                return { [weak self] result in
+                    guard let self, self.mayChangeEvents, self.isTapRunning else { return }
+                    if result == .rewriteScroll { self.rewriteScroll(copy) }
+                    copy.markAsOurs()
+                    copy.post(tap: .cgSessionEventTap)
+                }
+            }
 
         default:
             verdict = .pass
@@ -206,11 +226,15 @@ final class EventEngine: EventOutput {
             event.type = .mouseMoved
             return Unmanaged.passUnretained(event)
         case .rewriteScroll:
-            rewrite(event, fields: (.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2), integer: true)
-            rewrite(event, fields: (.scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2), integer: false)
-            rewrite(event, fields: (.scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2), integer: true)
+            rewriteScroll(event)
             return Unmanaged.passUnretained(event)
         }
+    }
+
+    private func rewriteScroll(_ event: CGEvent) {
+        rewrite(event, fields: (.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2), integer: true)
+        rewrite(event, fields: (.scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2), integer: false)
+        rewrite(event, fields: (.scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2), integer: true)
     }
 
     private func rewrite(_ event: CGEvent, fields: (CGEventField, CGEventField), integer: Bool) {

@@ -71,11 +71,14 @@ private struct ButtonsTab: View {
 
     private func summary(_ b: ButtonConfig) -> String {
         if let h = b.holdAction, let s = h.shortcut { return "押している間 \(s.displayString)" }
-        let parts = Trigger.allCases.compactMap { t -> String? in
+        if b.usesHoldMode { return "保持・キー未登録（元の操作）" }
+        var parts = Trigger.allCases.compactMap { t -> String? in
             guard let a = b.action(for: t) else { return nil }
             let what = a.kind == .shortcut ? (a.shortcut?.displayString ?? "") : a.kind.title
             return "\(t.title): \(what)"
         }
+        if let wheel = b.wheel { parts.append("ホイール：" + wheel.title) }
+        if let drag = b.dragMode { parts.append("ドラッグ：" + drag.title) }
         return parts.isEmpty ? "未設定（今までどおり）" : parts.joined(separator: " / ")
     }
 
@@ -93,44 +96,81 @@ private struct ButtonDetail: View {
         Form {
             Section {
                 Text(ButtonConfig.displayName(for: button.buttonNumber)).font(.headline)
-                Text("何も割り当てないきっかけは、今までどおりの動きになります。")
+                Text("条件ごとに1件保存します。すべて解除すると元の操作に戻ります。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("押し方") {
-                ActionRow(trigger: .click, action: binding(.click))
-                if button.holdAction != nil {
-                    Text("「押している間キーを押し続ける」にしているため、ダブルクリック・長押し・ジェスチャーは使いません。")
-                        .font(.caption).foregroundStyle(.orange)
-                } else {
-                    ActionRow(trigger: .doubleClick, action: binding(.doubleClick))
-                    ActionRow(trigger: .longPress, action: binding(.longPress))
-                }
-            }
-            if button.holdAction == nil {
-                Section("ジェスチャー（ボタンを押したままマウスを動かす）") {
-                    ForEach([Trigger.dragUp, .dragDown, .dragLeft, .dragRight], id: \.self) { t in
-                        ActionRow(trigger: t, action: binding(t))
+            Section("押し方と方向別の操作") {
+                ForEach(Trigger.allCases.filter { button.actions[$0] != nil }, id: \.self) { t in
+                    VStack(alignment: .leading) {
+                        ActionRow(trigger: t, action: binding(t), canHold: button.canHold)
+                            .disabled(button.usesHoldMode && t != .click)
+                        HStack {
+                            if !button.usesHoldMode {
+                                Menu("条件を変更") {
+                                    ForEach(available, id: \.self) { target in
+                                        Button(target.title) {
+                                            var copy = button
+                                            copy.move(t, to: target)
+                                            button = copy
+                                        }
+                                    }
+                                }.disabled(available.isEmpty)
+                            }
+                            Button("削除") { button.updateAction(nil, for: t) }
+                        }
                     }
                 }
+                if !button.usesHoldMode {
+                    Menu("＋ 操作を追加") {
+                        ForEach(available, id: \.self) { t in
+                            Button(t.title) { button.actions[t] = ActionConfig(kind: .shortcut) }
+                        }
+                    }.disabled(available.isEmpty)
+                }
+            }
+            if !button.usesHoldMode {
+                Section("押しながらホイール・ドラッグ") {
+                    Picker("ホイール", selection: $button.wheel) {
+                        Text("未設定").tag(WheelAction?.none)
+                        ForEach(WheelAction.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                    }
+                    Picker("ドラッグ", selection: $button.dragMode) {
+                        Text("未設定・方向別").tag(DragAction?.none)
+                        ForEach(DragAction.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                    }.disabled(button.actions.keys.contains { $0.isGesture })
+                    Text("方向別の操作と全方向ドラッグはどちらか一方です。回転・ピンチ・履歴のスワイプは未対応です。")
+                    Text("キー保持を使うにはクリック以外の条件を解除してください。長押しは指定時間で先に確定します。")
+                    Text("ホイールを回すか移動がしきい値を超えると、未設定の方向でもクリックを取り消します。")
+                }.font(.callout)
+            } else {
+                Text("「消す」はキーだけを消します。再記録まで元の操作が使え、押し方は保持のままです。「1回押す」に変えると保存済みの他の条件も有効になります。")
+                    .foregroundStyle(.orange)
             }
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity)
     }
 
+    private var available: [Trigger] {
+        Trigger.allCases.filter { button.canAdd($0) }
+    }
+
     private func binding(_ t: Trigger) -> Binding<ActionConfig?> {
-        Binding(get: { button.actions[t] }, set: { button.actions[t] = $0 })
+        Binding(get: { button.actions[t] }, set: { value in
+            button.updateAction(value, for: t)
+        })
     }
 }
 
 private struct ActionRow: View {
     let trigger: Trigger
     @Binding var action: ActionConfig?
+    let canHold: Bool
 
     private var kindBinding: Binding<ActionKind?> {
         Binding(get: { action?.kind }, set: { new in
             if let new {
-                action = ActionConfig(kind: new, shortcut: action?.shortcut, holdWhilePressed: action?.holdWhilePressed ?? false)
+                action = ActionConfig(kind: new, shortcut: action?.shortcut, holdWhilePressed: false)
             } else {
                 action = nil
             }
@@ -140,7 +180,7 @@ private struct ActionRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Picker(trigger.title, selection: kindBinding) {
-                Text("未設定（今までどおり）").tag(ActionKind?.none)
+                Text("未設定（この条件を削除）").tag(ActionKind?.none)
                 Divider()
                 ForEach(ActionKind.allCases, id: \.self) { k in
                     Text(k.title).tag(ActionKind?.some(k))
@@ -152,7 +192,7 @@ private struct ActionRow: View {
                     Spacer()
                     ShortcutRecorder(shortcut: Binding(get: { action?.shortcut }, set: { action?.shortcut = $0 }))
                 }
-                if trigger == .click {
+                if trigger == .click && ((action?.shortcut != nil && canHold) || action?.holdWhilePressed == true) {
                     Picker("キーの押し方", selection: Binding(get: { action?.holdWhilePressed ?? false },
                                                        set: { action?.holdWhilePressed = $0 })) {
                         Text("1回押す").tag(false)
@@ -268,6 +308,14 @@ private struct GeneralTab: View {
                 PermissionRow(title: "入力監視", granted: state.inputMonitoringGranted,
                               purpose: "サイドボタンなど、マウスのボタンの信号を受け取るために使います。",
                               open: Permissions.openInputMonitoringSettings)
+                if state.inputMonitoringGranted && state.engineRunning && !AppState.isTestMode {
+                    if state.hidRunning {
+                        Label("マウスの信号を直接受信中（HID）", systemImage: "checkmark.circle")
+                    } else {
+                        Label("HIDを開始できません。予備経路で動作しながら2秒ごとに再試行します。", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                    }
+                }
             }
             if let app = state.conflictingApp {
                 Section {

@@ -5,7 +5,6 @@ import ServiceManagement
 
 /// 設定の保存・読み込みと、画面に出す状態をまとめる。
 final class AppState: ObservableObject {
-    static let configKey = "config.v1"
 
     /// 動作確認用（MVB_TEST_MODE=1）。設定は別の場所に置き、ログイン項目は触らず、HID を使わない。
     static let isTestMode = ProcessInfo.processInfo.environment["MVB_TEST_MODE"] == "1"
@@ -30,6 +29,7 @@ final class AppState: ObservableObject {
     @Published var capturing = false
     @Published var accessibilityGranted = Permissions.accessibility
     @Published var inputMonitoringGranted = Permissions.inputMonitoring
+    @Published var hidRunning = false
     @Published var engineRunning = false
     @Published var conflictingApp: String?
     @Published var launchAtLogin = false
@@ -41,13 +41,7 @@ final class AppState: ObservableObject {
 
     init() {
         Self.migrateFromOldName()
-        let loaded: AppConfig
-        if let data = Self.defaults.data(forKey: Self.configKey),
-           let c = try? JSONDecoder().decode(AppConfig.self, from: data) {
-            loaded = c
-        } else {
-            loaded = AppConfig()
-        }
+        let loaded = ConfigStore.read(Self.defaults.data(forKey:)) ?? AppConfig()
         config = loaded
         engine = EventEngine(config: loaded, useHID: !Self.isTestMode, mayChangeEvents: Self.mode.mayChangeEvents)
         engine.onObservation = { [weak self] text in
@@ -67,19 +61,19 @@ final class AppState: ObservableObject {
     /// 旧名「MouseVoiceButton」のときの設定があれば、初回だけ引き継ぐ。
     /// 本番では、設定が無ければお試し用アプリで作った設定も引き継ぐ。
     private static func migrateFromOldName() {
-        guard !isTestMode, !isTrialBundle, defaults.data(forKey: configKey) == nil else { return }
+        guard !isTestMode, !isTrialBundle,
+              defaults.object(forKey: ConfigStore.current) == nil,
+              defaults.object(forKey: ConfigStore.legacy) == nil else { return }
         for domain in ["io.github.setonakai.MouseVoiceButton", "io.github.setonakai.MouseMate.trial"] {
-            if let data = UserDefaults(suiteName: domain)?.data(forKey: configKey) {
-                defaults.set(data, forKey: configKey)
-                return
-            }
+            guard let source = UserDefaults(suiteName: domain),
+                  let config = ConfigStore.read(source.data(forKey:)) else { continue }
+            try? ConfigStore.save(config) { defaults.set($0, forKey: $1) }
+            return
         }
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(config) {
-            Self.defaults.set(data, forKey: Self.configKey)
-        }
+        try? ConfigStore.save(config) { Self.defaults.set($0, forKey: $1) }
     }
 
     // MARK: - 動作の開始と許可の見張り
@@ -107,7 +101,7 @@ final class AppState: ObservableObject {
     func applyPermissionPolicy() {
         let commands = PermissionPolicy.commands(
             // 観察モードは読むだけなので、アクセシビリティは無くてよい
-            accessibility: accessibilityGranted || !Self.mode.needsAccessibility, inputMonitoring: inputMonitoringGranted,
+            accessibility: accessibilityGranted || !Self.mode.needsAccessibility, inputMonitoring: inputMonitoringGranted && !Self.isTestMode,
             tapRunning: engine.isTapRunning, hidRunning: engine.isHIDRunning)
         for c in commands {
             switch c {
@@ -118,6 +112,7 @@ final class AppState: ObservableObject {
             case .startHID: engine.startHID()
             }
         }
+        if hidRunning != engine.isHIDRunning { hidRunning = engine.isHIDRunning }
     }
 
     /// このモードで必要な許可がそろっているか

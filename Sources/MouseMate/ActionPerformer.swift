@@ -49,6 +49,8 @@ final class ActionPerformer {
             tap(Shortcut(keyCode: 123, modifiers: .control, keyLabel: "←"), arrow: true)
         case .spaceRight:
             tap(Shortcut(keyCode: 124, modifiers: .control, keyLabel: "→"), arrow: true)
+        case .leftClick: click(buttonNumber: 1)
+        case .rightClick: click(buttonNumber: 2)
         case .middleClick:
             click(buttonNumber: 3)
         case .doNothing:

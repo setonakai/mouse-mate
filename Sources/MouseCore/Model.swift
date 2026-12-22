@@ -53,6 +53,7 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case showDesktop
     case spaceLeft
     case spaceRight
+    case leftClick, rightClick
     case middleClick
     case doNothing
 
@@ -67,6 +68,8 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
         case .showDesktop: return "デスクトップを表示"
         case .spaceLeft: return "左のデスクトップへ"
         case .spaceRight: return "右のデスクトップへ"
+        case .leftClick: return "左クリック"
+        case .rightClick: return "右クリック"
         case .middleClick: return "中クリック"
         case .doNothing: return "何もしない"
         }
@@ -101,6 +104,7 @@ public struct ActionConfig: Codable, Hashable, Sendable {
 public enum Trigger: String, Codable, CaseIterable, CodingKeyRepresentable, Sendable {
     case click
     case doubleClick
+    case tripleClick, doubleHold, tripleHold
     case longPress
     case dragUp
     case dragDown
@@ -111,6 +115,9 @@ public enum Trigger: String, Codable, CaseIterable, CodingKeyRepresentable, Send
         switch self {
         case .click: return "クリック"
         case .doubleClick: return "ダブルクリック"
+        case .tripleClick: return "トリプルクリック"
+        case .doubleHold: return "2回目を長押し"
+        case .tripleHold: return "3回目を長押し"
         case .longPress: return "長押し"
         case .dragUp: return "押したまま上へ動かす"
         case .dragDown: return "押したまま下へ動かす"
@@ -127,10 +134,72 @@ public enum Trigger: String, Codable, CaseIterable, CodingKeyRepresentable, Send
     }
 }
 
+public enum WheelAction: String, Codable, CaseIterable, Sendable {
+    case horizontal, zoom, fast, precise, spaces, desktop
+
+    public var title: String {
+        switch self {
+        case .horizontal: return "横スクロール"
+        case .zoom: return "ズーム（⌘＋／−）"
+        case .fast: return "高速スクロール"
+        case .precise: return "低速スクロール"
+        case .spaces: return "左右のスペース（1回）"
+        case .desktop: return "上でデスクトップ・下でアプリ一覧（1回）"
+        }
+    }
+}
+
+public enum DragAction: String, Codable, CaseIterable, Sendable {
+    case scroll, spaces
+
+    public var title: String {
+        switch self {
+        case .scroll: return "連続スクロール（縦・横）"
+        case .spaces: return "左右でスペース・上でMission Control・下でApp Exposé（1回）"
+        }
+    }
+}
+
 /// ボタン 1 つ分の設定。buttonNumber は 1=左, 2=右, 3=中（ホイール押し込み）, 4 以上=サイドなど。
 public struct ButtonConfig: Codable, Hashable, Identifiable, Sendable {
     public var buttonNumber: Int
     public var actions: [Trigger: ActionConfig]
+    public var wheel: WheelAction?
+    public var dragMode: DragAction?
+
+    /// キーを消しても押し方は保存する。実行可能かどうかは holdAction で判定する。
+    public var usesHoldMode: Bool {
+        guard let click = actions[.click] else { return false }
+        return click.kind == .shortcut && click.holdWhilePressed
+    }
+
+    public func canAdd(_ trigger: Trigger) -> Bool {
+        !usesHoldMode && actions[trigger] == nil && (!trigger.isGesture || dragMode == nil)
+    }
+
+    @discardableResult
+    public mutating func move(_ source: Trigger, to target: Trigger) -> Bool {
+        guard canAdd(target), var action = actions[source] else { return false }
+        action.holdWhilePressed = false
+        actions[source] = nil
+        actions[target] = action
+        return true
+    }
+
+    /// 旧版で保持の背後に保存された条件は、キーの再記録では有効化しない。
+    public mutating func updateAction(_ value: ActionConfig?, for trigger: Trigger) {
+        var next = value
+        let existingHold = trigger == .click && usesHoldMode
+        if trigger != .click || next?.kind != .shortcut ||
+            (!canHold && !existingHold) {
+            next?.holdWhilePressed = false
+        }
+        actions[trigger] = next
+    }
+
+    public var canHold: Bool {
+        wheel == nil && dragMode == nil && actions.keys.allSatisfy { $0 == .click }
+    }
 
     public var id: Int { buttonNumber }
 
@@ -152,7 +221,9 @@ public struct ButtonConfig: Codable, Hashable, Identifiable, Sendable {
 
     /// 何か 1 つでも割り当てがあるか。無ければこのボタンには一切手を出さない（今までどおり動く）。
     public var hasAnyAction: Bool {
-        Trigger.allCases.contains { action(for: $0) != nil }
+        // 空欄の間は旧設定の他条件を休止したまま、元の入力を通す。
+        if usesHoldMode { return holdAction != nil }
+        return wheel != nil || dragMode != nil || Trigger.allCases.contains { action(for: $0) != nil }
     }
 
     public var hasGestures: Bool {

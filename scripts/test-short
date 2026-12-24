@@ -38,7 +38,11 @@ for i, line in enumerate(lines):
 
 if any(arg.split("=")[0] in ("--filter", "--skip", "--specifier") for arg in sys.argv[1:]):
     print("絞り込み実行（選択したテストのみ）")
-if code == 0 and summary and passes + skipped == int(summary[1]) and not issues:
+complete = code == 0 and summary and passes + skipped == int(summary[1]) and not issues
+if complete and passes == 0:
+    print(f"実行したテスト 0 件（スキップ {skipped} 件）。失敗として扱います。")
+    code = 1
+elif complete:
     print(f"合格 {passes} 件　失敗 0 件　所要時間 {elapsed:.2f} 秒")
     if skipped or summary[2]:
         print(f"スキップ {skipped} 件　既知の不具合 {summary[2] or 0} 件")

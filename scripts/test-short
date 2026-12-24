@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Summarize this package's Swift Testing output, keeping the original stream."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+os.chdir(Path(__file__).resolve().parents[1])
+logs = Path(".build/test-logs")
+logs.mkdir(parents=True, exist_ok=True)
+start = time.monotonic()
+with tempfile.NamedTemporaryFile(dir=logs, suffix=".log", delete=False) as log:
+    result = subprocess.run(["swift", "test", *sys.argv[1:]], stdout=log,
+                            stderr=subprocess.STDOUT)
+    path = Path(log.name).relative_to(Path.cwd())
+elapsed = time.monotonic() - start
+lines = path.read_text(errors="replace").splitlines()
+code = result.returncode
+
+# Ignore the empty XCTest run that can precede Swift Testing.
+summary = re.fullmatch(
+    r"✔ Test run with ([1-9]\d*) tests?(?: in \d+ suites?)? passed after [\d.]+ seconds?\.",
+    lines[-1] if lines else "",
+)
+passes = sum(line.startswith("✔ Test ") and " passed after " in line
+             for line in lines[:-1])
+issues = [line for line in lines if line.startswith("✘ Test ") and "recorded " in line]
+if code == 0 and summary and passes == int(summary[1]) and not issues:
+    print(f"合格 {passes} 件　失敗 0 件　所要時間 {elapsed:.2f} 秒")
+else:
+    errors = [line for line in lines if "error:" in line]
+    failures = [line for line in lines if line.startswith("✘ Test ") and "failed after" in line]
+    if re.search(r"(?i)Test run with 0 tests|no matching test cases|no tests found", "\n".join(lines)):
+        print("テスト 0 件。失敗として扱います。")
+    else:
+        details = issues or errors or failures
+        if not details:
+            print("テストが中断されたか、結果を確認できません。")
+            details = lines[-5:]
+        limit = 36 if issues else 6
+        for line in details[:limit]:
+            print(line[:400] + ("…" if len(line) > 400 else ""))
+        if len(details) > limit:
+            print(f"ほか {len(details) - limit} 件省略")
+    code = code or 1
+print(f"全文 {path}")
+sys.exit(code if code >= 0 else 128 - code)
